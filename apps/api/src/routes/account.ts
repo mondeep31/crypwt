@@ -1,0 +1,257 @@
+import { generateTotpSecret, parseTotp, totpUri, verifyTotp } from '@crypwt/crypto';
+import {
+  changePasswordRequest,
+  createTokenRequest,
+  rotateRecoveryKeyRequest,
+  totpDisableRequest,
+  totpEnableRequest,
+  updateAccountRequest,
+  type ApiTokenInfo,
+  type SessionInfo,
+} from '@crypwt/shared';
+import { and, desc, eq, gt, inArray } from 'drizzle-orm';
+import { Hono } from 'hono';
+import type { AppEnv, Deps, UserRow } from '../context';
+import { schema } from '../db';
+import { audit } from '../lib/audit';
+import { badRequest, conflict, idParam, notFound, parseBody, unauthorized } from '../lib/http';
+import {
+  hashCredential,
+  hashToken,
+  newRecoveryCode,
+  newToken,
+  normalizeRecoveryCode,
+  openServerSide,
+  sealServerSide,
+  verifyCredential,
+} from '../lib/secrets';
+import { requireSession, revokeSessions } from '../lib/sessions';
+import { verifySecondFactor } from '../lib/totp';
+import { toAccount } from './auth';
+
+const MAX_TOKENS = 25;
+const DAY = 24 * 60 * 60_000;
+
+function toTokenInfo(row: typeof schema.apiTokens.$inferSelect): ApiTokenInfo {
+  return {
+    id: row.id,
+    name: row.name,
+    scopes: row.scopes,
+    createdAt: row.createdAt.toISOString(),
+    lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
+    expiresAt: row.expiresAt?.toISOString() ?? null,
+  };
+}
+
+export function accountRoutes(deps: Deps) {
+  const { db, config, limiter } = deps;
+  const app = new Hono<AppEnv>();
+  app.use('*', requireSession(deps));
+
+  /** Sensitive changes re-check the password-derived key even inside a valid session. */
+  async function reauthenticate(user: UserRow, authKey: string, ip: string): Promise<void> {
+    limiter.hit(`reauth:${user.id}:${ip}`, 10, 15 * 60_000);
+    if (!(await verifyCredential(authKey, user.authHash))) {
+      throw unauthorized('password is incorrect', 'invalid_credentials');
+    }
+  }
+
+  app.get('/', (c) => c.json(toAccount(c.get('auth').user)));
+
+  app.patch('/', async (c) => {
+    const auth = c.get('auth');
+    const body = await parseBody(c, updateAccountRequest);
+    const [updated] = await db
+      .update(schema.users)
+      .set({ confirmAgentShares: body.confirmAgentShares })
+      .where(eq(schema.users.id, auth.user.id))
+      .returning();
+    await audit(db, auth, {
+      action: 'account.settings',
+      target: `confirmAgentShares=${body.confirmAgentShares}`,
+    });
+    return c.json(toAccount(updated as UserRow));
+  });
+
+  app.post('/password', async (c) => {
+    const auth = c.get('auth');
+    const body = await parseBody(c, changePasswordRequest);
+    await reauthenticate(auth.user, body.currentAuthKey, auth.ip);
+    const authHash = await hashCredential(body.authKey);
+    await db.transaction(async (tx) => {
+      await tx
+        .update(schema.users)
+        .set({
+          authHash,
+          kdfSalt: body.kdfSalt,
+          kdfParams: body.kdfParams,
+          wrappedAccountKey: body.wrappedAccountKey,
+        })
+        .where(eq(schema.users.id, auth.user.id));
+      await revokeSessions(tx, auth.user.id, auth.sessionId);
+      await audit(tx, auth, { action: 'account.password_change' });
+    });
+    return c.body(null, 204);
+  });
+
+  app.post('/recovery-key', async (c) => {
+    const auth = c.get('auth');
+    const body = await parseBody(c, rotateRecoveryKeyRequest);
+    await reauthenticate(auth.user, body.authKey, auth.ip);
+    await db
+      .update(schema.users)
+      .set({
+        recoveryAuthHash: await hashCredential(body.recoveryAuthKey),
+        recoveryWrappedAccountKey: body.recoveryWrappedAccountKey,
+      })
+      .where(eq(schema.users.id, auth.user.id));
+    await audit(db, auth, { action: 'account.recovery_key_rotate' });
+    return c.body(null, 204);
+  });
+
+  app.get('/sessions', async (c) => {
+    const auth = c.get('auth');
+    const rows = await db
+      .select()
+      .from(schema.sessions)
+      .where(
+        and(
+          eq(schema.sessions.userId, auth.user.id),
+          inArray(schema.sessions.kind, ['web', 'cli']),
+          gt(schema.sessions.expiresAt, new Date()),
+        ),
+      )
+      .orderBy(desc(schema.sessions.lastUsedAt));
+    const sessions: SessionInfo[] = rows.map((row) => ({
+      id: row.id,
+      kind: row.kind as 'web' | 'cli',
+      current: row.id === auth.sessionId,
+      ip: row.ip,
+      userAgent: row.userAgent,
+      createdAt: row.createdAt.toISOString(),
+      lastUsedAt: row.lastUsedAt.toISOString(),
+      expiresAt: row.expiresAt.toISOString(),
+    }));
+    return c.json({ sessions });
+  });
+
+  app.delete('/sessions/:id', async (c) => {
+    const auth = c.get('auth');
+    const removed = await db
+      .delete(schema.sessions)
+      .where(
+        and(eq(schema.sessions.id, idParam(c, 'id')), eq(schema.sessions.userId, auth.user.id)),
+      )
+      .returning({ id: schema.sessions.id });
+    if (removed.length === 0) throw notFound();
+    return c.body(null, 204);
+  });
+
+  app.post('/totp/setup', async (c) => {
+    const auth = c.get('auth');
+    if (auth.user.totpEnabled) throw conflict('two-factor is already enabled', 'totp_enabled');
+    const secret = generateTotpSecret();
+    await db
+      .update(schema.users)
+      .set({ totpSecretEnc: sealServerSide(config.encryptionKey, secret) })
+      .where(eq(schema.users.id, auth.user.id));
+    return c.json({ secret, uri: totpUri(secret, auth.user.email, 'crypwt') });
+  });
+
+  app.post('/totp/enable', async (c) => {
+    const auth = c.get('auth');
+    const body = await parseBody(c, totpEnableRequest);
+    if (auth.user.totpEnabled) throw conflict('two-factor is already enabled', 'totp_enabled');
+    if (!auth.user.totpSecretEnc) throw badRequest('start setup first', 'totp_not_started');
+    limiter.hit(`totp:${auth.user.id}`, 10, 15 * 60_000);
+
+    const secret = parseTotp(openServerSide(config.encryptionKey, auth.user.totpSecretEnc));
+    const counter = verifyTotp(secret, body.code);
+    if (counter === null) throw badRequest('code is incorrect', 'invalid_totp');
+
+    const recoveryCodes = Array.from({ length: 10 }, newRecoveryCode);
+    await db.transaction(async (tx) => {
+      await tx
+        .update(schema.users)
+        .set({ totpEnabled: true, totpLastCounter: counter })
+        .where(eq(schema.users.id, auth.user.id));
+      await tx.delete(schema.recoveryCodes).where(eq(schema.recoveryCodes.userId, auth.user.id));
+      await tx.insert(schema.recoveryCodes).values(
+        recoveryCodes.map((code) => ({
+          userId: auth.user.id,
+          codeHash: hashToken(normalizeRecoveryCode(code)),
+        })),
+      );
+      await revokeSessions(tx, auth.user.id, auth.sessionId);
+      await audit(tx, auth, { action: 'account.totp_enable' });
+    });
+    return c.json({ recoveryCodes });
+  });
+
+  app.post('/totp/disable', async (c) => {
+    const auth = c.get('auth');
+    const body = await parseBody(c, totpDisableRequest);
+    if (!auth.user.totpEnabled) throw conflict('two-factor is not enabled', 'totp_disabled');
+    await reauthenticate(auth.user, body.authKey, auth.ip);
+    if (!(await verifySecondFactor(deps, auth.user, body.code))) {
+      throw unauthorized('two-factor code is incorrect', 'invalid_totp');
+    }
+    await db.transaction(async (tx) => {
+      await tx
+        .update(schema.users)
+        .set({ totpEnabled: false, totpSecretEnc: null, totpLastCounter: 0 })
+        .where(eq(schema.users.id, auth.user.id));
+      await tx.delete(schema.recoveryCodes).where(eq(schema.recoveryCodes.userId, auth.user.id));
+      await audit(tx, auth, { action: 'account.totp_disable' });
+    });
+    return c.body(null, 204);
+  });
+
+  app.get('/tokens', async (c) => {
+    const rows = await db
+      .select()
+      .from(schema.apiTokens)
+      .where(eq(schema.apiTokens.userId, c.get('auth').user.id))
+      .orderBy(desc(schema.apiTokens.createdAt));
+    return c.json({ tokens: rows.map(toTokenInfo) });
+  });
+
+  app.post('/tokens', async (c) => {
+    const auth = c.get('auth');
+    const body = await parseBody(c, createTokenRequest);
+    const existing = await db
+      .select({ id: schema.apiTokens.id })
+      .from(schema.apiTokens)
+      .where(eq(schema.apiTokens.userId, auth.user.id));
+    if (existing.length >= MAX_TOKENS) throw conflict('token limit reached, revoke one first');
+
+    const { token, hash } = newToken('api');
+    const [row] = await db
+      .insert(schema.apiTokens)
+      .values({
+        userId: auth.user.id,
+        name: body.name,
+        tokenHash: hash,
+        scopes: ['mcp'],
+        expiresAt: body.expiresInDays ? new Date(Date.now() + body.expiresInDays * DAY) : null,
+      })
+      .returning();
+    await audit(db, auth, { action: 'token.create', target: body.name });
+    return c.json({ token, info: toTokenInfo(row!) }, 201);
+  });
+
+  app.delete('/tokens/:id', async (c) => {
+    const auth = c.get('auth');
+    const removed = await db
+      .delete(schema.apiTokens)
+      .where(
+        and(eq(schema.apiTokens.id, idParam(c, 'id')), eq(schema.apiTokens.userId, auth.user.id)),
+      )
+      .returning({ name: schema.apiTokens.name });
+    if (removed.length === 0) throw notFound();
+    await audit(db, auth, { action: 'token.revoke', target: removed[0]!.name });
+    return c.body(null, 204);
+  });
+
+  return app;
+}

@@ -1,0 +1,322 @@
+import { DEFAULT_KDF_PARAMS } from '@crypwt/crypto';
+import {
+  loginRequest,
+  preloginRequest,
+  recoverCompleteRequest,
+  recoverStartRequest,
+  registerRequest,
+  type Account,
+  type AuthResponse,
+  type PreloginResponse,
+  type RecoverStartResponse,
+  type SignupMode,
+} from '@crypwt/shared';
+import { and, count, eq, gt, isNotNull, sql } from 'drizzle-orm';
+import { Hono } from 'hono';
+import type { AppEnv, Deps, UserRow } from '../context';
+import type { Db, Tx } from '../db';
+import { schema } from '../db';
+import { audit } from '../lib/audit';
+import { conflict, forbidden, HttpError, parseBody, unauthorized } from '../lib/http';
+import {
+  decoySalt,
+  hashCredential,
+  hashToken,
+  isTokenOfKind,
+  verifyCredential,
+  verifyDummy,
+} from '../lib/secrets';
+import {
+  bearerToken,
+  clearSessionCookie,
+  cookieName,
+  createSession,
+  revokeSessions,
+  setSessionCookie,
+} from '../lib/sessions';
+import { verifySecondFactor } from '../lib/totp';
+import { getCookie } from 'hono/cookie';
+
+const MAX_FAILED_LOGINS = 10;
+const LOCKOUT_MS = 15 * 60_000;
+
+export function toAccount(user: UserRow): Account {
+  return {
+    id: user.id,
+    email: user.email,
+    isAdmin: user.isAdmin,
+    publicKey: user.publicKey,
+    wrappedPrivateKey: user.wrappedPrivateKey,
+    wrappedAccountKey: user.wrappedAccountKey,
+    kdfSalt: user.kdfSalt,
+    kdfParams: user.kdfParams,
+    totpEnabled: user.totpEnabled,
+    confirmAgentShares: user.confirmAgentShares,
+    createdAt: user.createdAt.toISOString(),
+  };
+}
+
+async function signupMode(db: Db | Tx, deps: Deps): Promise<SignupMode> {
+  const [row] = await db.select({ n: count() }).from(schema.users);
+  if (!row || row.n === 0) return 'first_user';
+  return deps.config.allowOpenSignup ? 'open' : 'invite_only';
+}
+
+const invalidCredentials = () =>
+  unauthorized('email or password is incorrect', 'invalid_credentials');
+
+export function authRoutes(deps: Deps) {
+  const { db, config, limiter } = deps;
+  const app = new Hono<AppEnv>();
+
+  app.use('*', async (c, next) => {
+    limiter.hit(`auth:${c.get('ip')}`, 30, 60_000);
+    await next();
+  });
+
+  app.get('/signup-mode', async (c) => c.json({ mode: await signupMode(db, deps) }));
+
+  app.post('/prelogin', async (c) => {
+    const { email } = await parseBody(c, preloginRequest);
+    const [user] = await db
+      .select({ kdfSalt: schema.users.kdfSalt, kdfParams: schema.users.kdfParams })
+      .from(schema.users)
+      .where(eq(schema.users.email, email))
+      .limit(1);
+    const body: PreloginResponse = user ?? {
+      kdfSalt: decoySalt(config.encryptionKey, email),
+      kdfParams: DEFAULT_KDF_PARAMS,
+    };
+    return c.json(body);
+  });
+
+  app.post('/register', async (c) => {
+    const body = await parseBody(c, registerRequest);
+    const [authHash, recoveryAuthHash] = await Promise.all([
+      hashCredential(body.authKey),
+      hashCredential(body.recoveryAuthKey),
+    ]);
+
+    const { user, token } = await db.transaction(async (tx) => {
+      // Serialises registrations so exactly one account can become the first admin.
+      await tx.execute(sql`select pg_advisory_xact_lock(727001)`);
+      const mode = await signupMode(tx, deps);
+
+      // An invite token proves the registrant received the link sent to this address.
+      let invited = false;
+      if (body.inviteToken && isTokenOfKind(body.inviteToken, 'invite')) {
+        const [invite] = await tx
+          .select({ email: schema.invites.email })
+          .from(schema.invites)
+          .where(
+            and(
+              eq(schema.invites.tokenHash, hashToken(body.inviteToken)),
+              gt(schema.invites.expiresAt, new Date()),
+            ),
+          )
+          .limit(1);
+        invited = invite?.email === body.email;
+      }
+      if (mode === 'invite_only' && !invited) {
+        throw forbidden('registration requires a valid invite for this email', 'invite_required');
+      }
+
+      const [existing] = await tx
+        .select({ id: schema.users.id })
+        .from(schema.users)
+        .where(eq(schema.users.email, body.email))
+        .limit(1);
+      if (existing) throw conflict('an account with this email already exists', 'email_taken');
+
+      const [created] = await tx
+        .insert(schema.users)
+        .values({
+          email: body.email,
+          authHash,
+          kdfSalt: body.kdfSalt,
+          kdfParams: body.kdfParams,
+          wrappedAccountKey: body.wrappedAccountKey,
+          recoveryAuthHash,
+          recoveryWrappedAccountKey: body.recoveryWrappedAccountKey,
+          publicKey: body.publicKey,
+          wrappedPrivateKey: body.wrappedPrivateKey,
+          isAdmin: mode === 'first_user',
+        })
+        .returning();
+      const user = created as UserRow;
+
+      if (invited) {
+        // Every pending grant for this address becomes a membership awaiting its key.
+        const grants = await tx
+          .select()
+          .from(schema.invites)
+          .where(and(eq(schema.invites.email, body.email), isNotNull(schema.invites.projectId)));
+        for (const grant of grants) {
+          if (grant.expiresAt <= new Date() || !grant.projectId) continue;
+          await tx
+            .insert(schema.projectMembers)
+            .values({
+              projectId: grant.projectId,
+              userId: user.id,
+              role: grant.role,
+              status: 'pending_key',
+              grantedBy: grant.invitedBy,
+              grantedVia: grant.via,
+            })
+            .onConflictDoNothing();
+        }
+        await tx.delete(schema.invites).where(eq(schema.invites.email, body.email));
+      }
+
+      const token = await createSession(tx, user.id, body.client, {
+        ip: c.get('ip'),
+        userAgent: c.req.header('user-agent') ?? null,
+      });
+      await audit(tx, { user, via: body.client, ip: c.get('ip') }, { action: 'account.register' });
+      return { user, token };
+    });
+
+    const response: AuthResponse = { account: toAccount(user) };
+    if (body.client === 'cli') response.token = token;
+    else setSessionCookie(c, config, token);
+    return c.json(response, 201);
+  });
+
+  app.post('/login', async (c) => {
+    const body = await parseBody(c, loginRequest);
+    const [found] = await db
+      .select()
+      .from(schema.users)
+      .where(eq(schema.users.email, body.email))
+      .limit(1);
+    const user = found as UserRow | undefined;
+    if (!user) {
+      await verifyDummy(body.authKey);
+      throw invalidCredentials();
+    }
+    if (user.lockedUntil && user.lockedUntil > new Date()) {
+      throw new HttpError(429, 'account_locked', 'too many failed attempts, try again later');
+    }
+
+    const fail = async (error: HttpError) => {
+      const attempts = user.failedLogins + 1;
+      const locked = attempts >= MAX_FAILED_LOGINS;
+      await db
+        .update(schema.users)
+        .set({
+          failedLogins: locked ? 0 : attempts,
+          lockedUntil: locked ? new Date(Date.now() + LOCKOUT_MS) : null,
+        })
+        .where(eq(schema.users.id, user.id));
+      return error;
+    };
+
+    if (!(await verifyCredential(body.authKey, user.authHash)))
+      throw await fail(invalidCredentials());
+
+    if (user.totpEnabled) {
+      if (!body.totpCode) throw unauthorized('two-factor code required', 'totp_required');
+      if (!(await verifySecondFactor(deps, user, body.totpCode))) {
+        throw await fail(unauthorized('two-factor code is incorrect', 'invalid_totp'));
+      }
+    }
+
+    if (user.failedLogins > 0 || user.lockedUntil) {
+      await db
+        .update(schema.users)
+        .set({ failedLogins: 0, lockedUntil: null })
+        .where(eq(schema.users.id, user.id));
+    }
+    const token = await createSession(db, user.id, body.client, {
+      ip: c.get('ip'),
+      userAgent: c.req.header('user-agent') ?? null,
+    });
+    await audit(db, { user, via: body.client, ip: c.get('ip') }, { action: 'account.login' });
+
+    const response: AuthResponse = { account: toAccount(user) };
+    if (body.client === 'cli') response.token = token;
+    else setSessionCookie(c, config, token);
+    return c.json(response);
+  });
+
+  app.post('/logout', async (c) => {
+    const token = bearerToken(c) ?? getCookie(c, cookieName(config));
+    if (token)
+      await db.delete(schema.sessions).where(eq(schema.sessions.tokenHash, hashToken(token)));
+    clearSessionCookie(c, config);
+    return c.body(null, 204);
+  });
+
+  // Forgotten master password: the recovery key issued at signup unwraps the account key.
+  app.post('/recover/start', async (c) => {
+    limiter.hit(`recover:${c.get('ip')}`, 5, 15 * 60_000);
+    const body = await parseBody(c, recoverStartRequest);
+    const [found] = await db
+      .select()
+      .from(schema.users)
+      .where(eq(schema.users.email, body.email))
+      .limit(1);
+    const user = found as UserRow | undefined;
+    const ok = user
+      ? await verifyCredential(body.recoveryAuthKey, user.recoveryAuthHash)
+      : await verifyDummy(body.recoveryAuthKey);
+    if (!user || !ok)
+      throw unauthorized('email or recovery key is incorrect', 'invalid_credentials');
+
+    const recoveryToken = await createSession(db, user.id, 'recovery', {
+      ip: c.get('ip'),
+      userAgent: c.req.header('user-agent') ?? null,
+    });
+    const response: RecoverStartResponse = {
+      recoveryToken,
+      recoveryWrappedAccountKey: user.recoveryWrappedAccountKey,
+    };
+    return c.json(response);
+  });
+
+  app.post('/recover/complete', async (c) => {
+    const body = await parseBody(c, recoverCompleteRequest);
+    const [authHash, recoveryAuthHash] = await Promise.all([
+      hashCredential(body.authKey),
+      hashCredential(body.recoveryAuthKey),
+    ]);
+    await db.transaction(async (tx) => {
+      const [session] = await tx
+        .delete(schema.sessions)
+        .where(
+          and(
+            eq(schema.sessions.tokenHash, hashToken(body.recoveryToken)),
+            eq(schema.sessions.kind, 'recovery'),
+            gt(schema.sessions.expiresAt, new Date()),
+          ),
+        )
+        .returning({ userId: schema.sessions.userId });
+      if (!session) throw unauthorized('recovery session expired, start again', 'session_expired');
+
+      const [updated] = await tx
+        .update(schema.users)
+        .set({
+          authHash,
+          kdfSalt: body.kdfSalt,
+          kdfParams: body.kdfParams,
+          wrappedAccountKey: body.wrappedAccountKey,
+          // The used recovery key is retired; the client shows the user a fresh one.
+          recoveryAuthHash,
+          recoveryWrappedAccountKey: body.recoveryWrappedAccountKey,
+          failedLogins: 0,
+          lockedUntil: null,
+        })
+        .where(eq(schema.users.id, session.userId))
+        .returning();
+      await revokeSessions(tx, session.userId);
+      await audit(
+        tx,
+        { user: updated as UserRow, via: 'web', ip: c.get('ip') },
+        { action: 'account.recover' },
+      );
+    });
+    return c.body(null, 204);
+  });
+
+  return app;
+}
