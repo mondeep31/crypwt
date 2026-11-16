@@ -33,10 +33,10 @@ export function Button({
       {...props}
       disabled={props.disabled || busy}
       className={cx(
-        'inline-flex h-9 items-center justify-center rounded-md px-3.5 text-[13px] font-semibold transition-colors',
+        'inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-md text-[13px] font-semibold transition-colors',
         'disabled:cursor-not-allowed disabled:opacity-50',
+        variant !== 'ghost' && 'h-9 px-3.5',
         BUTTON[variant],
-        variant === 'ghost' && 'h-auto px-0',
         className,
       )}
     >

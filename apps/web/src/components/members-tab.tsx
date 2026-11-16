@@ -87,20 +87,16 @@ export function MembersTab({ project, onChanged }: { project: Project; onChanged
   return (
     <div className="space-y-4">
       {canManage && (
-        <form onSubmit={share} className="flex flex-wrap gap-2">
+        <form onSubmit={share} className="grid gap-2 sm:grid-cols-[1fr_7rem_auto]">
           <Input
             type="email"
             required
             placeholder="Email address"
-            className="min-w-52 flex-1"
+
             value={email}
             onChange={(e) => setEmail(e.target.value)}
           />
-          <Select
-            className="w-28"
-            value={role}
-            onChange={(e) => setRole(e.target.value as AssignableRole)}
-          >
+          <Select value={role} onChange={(e) => setRole(e.target.value as AssignableRole)}>
             {grantable.map((candidate) => (
               <option key={candidate} value={candidate}>
                 {candidate}
