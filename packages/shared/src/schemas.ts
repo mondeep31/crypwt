@@ -6,6 +6,9 @@ const ENVELOPE = /^v1\.[A-Za-z0-9_-]+$/;
 /** 1 MiB of ciphertext is far beyond any password, key file or .env. */
 export const MAX_CIPHERTEXT_LENGTH = 1_400_000;
 
+/** Enforced by clients; the server never sees the password. */
+export const MIN_PASSWORD_LENGTH = 12;
+
 export const emailSchema = z.string().trim().toLowerCase().max(254).pipe(z.email());
 export const idSchema = z.uuid();
 export const key32Schema = z.string().regex(BASE64URL).length(43);

@@ -211,7 +211,15 @@ export function projectRoutes(deps: Deps) {
         )
         .returning({ userId: schema.projectMembers.userId });
       if (updated.length === 0) throw notFound('no pending grant for this member');
-      await audit(tx, auth, { action: 'member.key_handover', projectId, target: userId });
+      const [recipient] = await tx
+        .select({ email: schema.users.email })
+        .from(schema.users)
+        .where(eq(schema.users.id, userId));
+      await audit(tx, auth, {
+        action: 'member.key_handover',
+        projectId,
+        target: recipient?.email ?? userId,
+      });
     });
     return c.body(null, 204);
   });
