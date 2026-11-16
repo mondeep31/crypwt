@@ -1,10 +1,27 @@
 # crypwt
 
-A self-hosted vault for passwords, API keys, environment files, SSH keys and MFA seeds, organised by project and shared by email address.
+A self-hosted vault for passwords, API keys, environment files, SSH keys and MFA seeds, organised into organizations and projects and shared by email address.
 
 - **Dashboard** (Next.js), **CLI** (`crypwt`) and **API** (Hono + Postgres).
 - **Hosted MCP endpoint** so an agent can list what you have and share projects, without ever seeing a value.
 - **End-to-end encrypted**: values are encrypted on your device. The server stores ciphertext and cannot read it.
+
+**[Guide](docs/guide.md)**: roles and permissions, the dashboard, SSH key validation, sharing, CLI and the MCP tool reference.
+
+## Organizations, projects and roles
+
+```
+organization   owner · member
+└── project    owner · editor · viewer
+    └── secret
+```
+
+- **Org owners** manage every project in their org: create, rename and delete projects, add and remove project members, and read the org activity log. They **cannot read secrets** of a project unless they are also a member of it, because project keys are sealed only to project members.
+- **Org members** can create projects (becoming their owner) and see the projects they are added to.
+- **Project owners** read, write and manage members; **editors** read and write; **viewers** read.
+- Orgs and projects always keep at least one owner. Sharing a project with someone also adds them to its org.
+
+See the [guide](docs/guide.md#roles-and-permissions) for the full permission table.
 
 ## Run it
 
@@ -29,23 +46,25 @@ npm link -w crypwt          # or: node apps/cli/dist/index.js
 crypwt register --url https://vault.example.com/api
 crypwt login
 
-crypwt project create backend
+crypwt org create acme                        # create and select an organization
+crypwt org add dev@example.com --role member
+crypwt project create backend                 # in the selected org
 crypwt secret set db-root                     # asks for username, password, url
 crypwt secret set stripe -t api_key --stdin key < key.txt
 crypwt secret get db-root -f password
 crypwt env push .env                          # store a .env file
 crypwt run -- npm start                       # run with it injected
-crypwt ssh add deploy ~/.ssh/id_ed25519
+crypwt ssh add deploy ~/.ssh/id_ed25519       # checks the format, prints type and fingerprint
 crypwt totp add github                        # asks for the seed
 crypwt totp code github
-crypwt share dev@example.com --role editor
+crypwt share dev@example.com --role editor    # owner | editor | viewer
 crypwt unshare dev@example.com
 crypwt token create my-agent                  # for MCP
 ```
 
 `crypwt --help` lists everything. The session and the unlocked key live in the OS keychain; `crypwt lock` drops the key. For unattended use set `CRYPWT_PASSWORD`, and `CRYPWT_CREDENTIAL_STORE=file` where no keychain exists.
 
-Secret types: `login`, `env`, `ssh_key`, `totp`, `api_key`, `note`, `custom`. Any other type id is accepted as free-form fields.
+Secret types: `login`, `env`, `ssh_key`, `totp`, `api_key`, `note`, `custom`. Any other type id is accepted as free-form fields. SSH private keys (OpenSSH, PKCS#8, PKCS#1, SEC1) are validated before they are encrypted; the dashboard and CLI show the algorithm and the same `SHA256:` fingerprint as `ssh-keygen -l`. See [SSH keys](docs/guide.md#ssh-keys).
 
 ## MCP
 
@@ -56,9 +75,9 @@ claude mcp add --transport http crypwt https://vault.example.com/api/mcp \
   --header "Authorization: Bearer cwt_..."
 ```
 
-Tools: `list_projects`, `list_secrets`, `list_members`, `share_project`, `revoke_access`, `list_pending_shares`.
+Tools: `list_orgs`, `list_projects`, `list_secrets`, `list_members`, `share_project`, `revoke_access`, `list_pending_shares`. Arguments and results are in the [MCP reference](docs/guide.md#mcp-for-agents).
 
-A token opens the MCP endpoint and nothing else; no REST route accepts it, and no MCP tool reads ciphertext. When an agent shares a project the grant is recorded at once, and the recipient can decrypt after the CLI or dashboard of a project admin is next used. Turn on "Ask me before an agent share takes effect" in Settings to approve each one by hand.
+A token opens the MCP endpoint and nothing else; no REST route accepts it, and no MCP tool reads ciphertext. When an agent shares a project the grant is recorded at once, and the recipient can decrypt after the CLI or dashboard of a project owner is next used. Turn on "Ask me before an agent share takes effect" in Settings to approve each one by hand.
 
 ## Security model
 
@@ -72,13 +91,13 @@ project key   random, sealed to each member's public key
 secret        XChaCha20-Poly1305 under the project key, bound to project, secret and version
 ```
 
-What the server holds: emails, project names, secret labels and types, membership, audit log, and ciphertext.
+What the server holds: emails, organization and project names, secret labels and types, membership, audit log, and ciphertext.
 What it never holds: the master password, any key that decrypts, or a secret value.
 
 Other properties:
 
 - Sessions and tokens are 256-bit random values stored only as SHA-256 hashes. Dashboard sessions use an `HttpOnly`, `SameSite=Strict`, host-locked cookie plus an origin check.
-- Removing a member flags the project; the next admin client replaces the project key and re-encrypts every stored version. Still change any secret that person has seen.
+- Removing a member flags the project; the next project owner client replaces the project key and re-encrypts every stored version. Still change any secret that person has seen.
 - Account 2FA (TOTP) with single-use recovery codes. Each code step is accepted once.
 - A forgotten master password can only be reset with the recovery key shown at signup. There is no server-side reset, by design.
 - Strict Content-Security-Policy with per-request nonces, no CORS, no caching of responses, rate limits and lockout on authentication.
@@ -86,7 +105,7 @@ Other properties:
 Known limits, stated plainly:
 
 - The server distributes public keys. A compromised server could substitute one when you share. Compare the key fingerprint (Settings, `crypwt whoami`, `crypwt members`) out of band for sensitive projects.
-- Labels and project names are readable by the server so the hosted MCP endpoint can list them. Do not put secrets in labels.
+- Labels, organization and project names are readable by the server so the hosted MCP endpoint can list them. Do not put secrets in labels.
 - With `ALLOW_OPEN_SIGNUP=true` email addresses are not verified. Keep it off unless every registrant is trusted.
 - The dashboard is served by the same host that stores your data, as with any web vault. The CLI does not have that dependency.
 - Rate limiting is in process memory, which suits a single instance.
@@ -97,7 +116,7 @@ Known limits, stated plainly:
 - **Back up** the Postgres volume and `APP_ENCRYPTION_KEY`. The database alone reveals no secret values.
 - `APP_ENCRYPTION_KEY` protects account 2FA seeds. If it is lost, affected users sign in with a recovery code and re-enrol.
 - Optional `SMTP_URL` emails invite links; without it the person sharing is shown the link to pass on.
-- Migrations run automatically when the API starts.
+- Migrations run automatically when the API starts. Upgrading from a version without organizations creates a personal org for each project owner and moves their projects into it; see [the guide](docs/guide.md#upgrading-from-a-version-without-organizations).
 
 ## Development
 

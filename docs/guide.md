@@ -1,0 +1,234 @@
+# crypwt guide
+
+A reference for everything crypwt does: the organization and project model, the dashboard, the CLI and the MCP endpoint for agents. For install and operations see the [README](../README.md).
+
+- [Concepts](#concepts)
+- [Roles and permissions](#roles-and-permissions)
+- [Dashboard](#dashboard)
+- [Secret types](#secret-types)
+- [SSH keys](#ssh-keys)
+- [Sharing and key handover](#sharing-and-key-handover)
+- [Removing people and key rotation](#removing-people-and-key-rotation)
+- [CLI](#cli)
+- [MCP for agents](#mcp-for-agents)
+- [Audit log](#audit-log)
+- [Upgrading from a version without organizations](#upgrading-from-a-version-without-organizations)
+
+## Concepts
+
+```
+instance
+└── organization          owners and members
+    └── project           owners, editors, viewers · one encryption key
+        └── secret        login, env, ssh_key, totp, api_key, note, custom · versioned
+```
+
+- **Organization**: the top level. Every project belongs to exactly one organization. Anyone with an account can create one and becomes its owner.
+- **Project**: holds secrets and has its own members. Each project has a random key; every secret is encrypted with it on your device. The key is sealed separately to each project member's public key.
+- **Secret**: a labelled, typed set of fields. Saving a change creates a new version, and old versions are kept.
+
+The server stores organization and project names, secret labels and types, membership and the audit log. It never sees a secret value or any key that decrypts one.
+
+## Roles and permissions
+
+### Organization roles
+
+| Action                                              |           Org owner           |        Org member        |
+| --------------------------------------------------- | :---------------------------: | :----------------------: |
+| See the organization and its member list            |               ✓               |            ✓             |
+| Create a project (and become its owner)             |               ✓               |            ✓             |
+| See **every** project in the org                    |               ✓               |         only own         |
+| Rename / delete **any** project in the org          |               ✓               |                          |
+| Add or remove members of **any** project in the org |               ✓               |                          |
+| Read the org activity log                           |               ✓               |                          |
+| Add, remove and change org members                  |               ✓               |                          |
+| Rename / delete the org (must have no projects)     |               ✓               |                          |
+| **Read secrets** of a project                       | only if also a project member | only if a project member |
+
+Org owners manage projects but **cannot decrypt** one unless they are also a member of it. A project's key is only ever sealed to its own members. In the dashboard such projects show as **manage only**; in the API and MCP they are listed with `access: "org_owner"` and `role: null`.
+
+### Project roles
+
+| Action                                  | Owner | Editor | Viewer |
+| --------------------------------------- | :---: | :----: | :----: |
+| Read secrets and history                |   ✓   |   ✓    |   ✓    |
+| Create, edit, rename and delete secrets |   ✓   |   ✓    |        |
+| Add, remove members and change roles    |   ✓   |        |        |
+| Rename and delete the project           |   ✓   |        |        |
+| Read the project activity log           |   ✓   |        |        |
+| Hand the key to new members, rotate key |   ✓   |        |        |
+
+- A project can have several owners and must always keep at least one. Neither the last owner's removal nor their demotion is allowed.
+- The same rule holds for organizations: there is always at least one org owner.
+- Anyone can leave a project or org, except its last owner.
+
+## Dashboard
+
+The dashboard is organised around a sidebar:
+
+- **Org switcher** (top): every org you belong to, plus _New organization_. The last org you used opens next time.
+- **Projects / Members / Activity / Organization settings**: pages for the current org. Activity is shown to org owners.
+- **Project list**: every project you can see in this org. A crossed-eye icon marks a project you manage as org owner but cannot read. A yellow dot means your access is waiting for the key.
+- **Account** (bottom): account settings (password, recovery key, two-factor, MCP tokens, sessions), _Lock_ and _Log out_.
+
+On narrow screens the sidebar becomes a drawer behind the menu button.
+
+### Project page
+
+| Tab      | Who sees it                 | What it does                                                             |
+| -------- | --------------------------- | ------------------------------------------------------------------------ |
+| Secrets  | project members             | Search, add, view, edit, delete secrets; live MFA codes; SSH key details |
+| Members  | project members, org owners | Share by email, change roles inline, remove, cancel invites              |
+| Activity | project owners, org owners  | Last 200 events in the project                                           |
+| Settings | project owners, org owners  | Rename, description, delete (type the name to confirm)                   |
+
+Destructive actions (removing people, deleting secrets, projects or orgs) always ask in a dialog first. Deleting a project or org requires typing its name.
+
+The vault locks after 15 minutes without input, and on every page reload; unlock with your master password.
+
+## Secret types
+
+| Type      | Fields                                       | Notes                                |
+| --------- | -------------------------------------------- | ------------------------------------ |
+| `login`   | username, **password**, url                  | Password generator in the editor     |
+| `env`     | any `KEY=value` pairs                        | Edit as a `.env` file                |
+| `ssh_key` | **private_key**, public_key, passphrase      | Validated on save, see below         |
+| `totp`    | **seed** (base32 secret or `otpauth://` URI) | Live 6-digit code in the dashboard   |
+| `api_key` | **key**, url                                 |                                      |
+| `note`    | **content**                                  |                                      |
+| `custom`  | any fields                                   | Any unknown type id behaves the same |
+
+Bold fields are required.
+
+## SSH keys
+
+Private keys are checked on your device before they are encrypted, in both the dashboard and the CLI.
+
+**Accepted formats**
+
+| Format             | Header                                  | Algorithms                           |
+| ------------------ | --------------------------------------- | ------------------------------------ |
+| OpenSSH            | `-----BEGIN OPENSSH PRIVATE KEY-----`   | Ed25519, RSA, ECDSA, `sk-` keys, DSA |
+| PKCS#8             | `-----BEGIN PRIVATE KEY-----`           | Ed25519, RSA, ECDSA P-256/384/521    |
+| PKCS#8 (encrypted) | `-----BEGIN ENCRYPTED PRIVATE KEY-----` | any                                  |
+| PKCS#1             | `-----BEGIN RSA PRIVATE KEY-----`       | RSA                                  |
+| SEC1               | `-----BEGIN EC PRIVATE KEY-----`        | ECDSA, named or explicit curve       |
+
+**Rejected, each with its own message**: a public key pasted in the private key field, a PuTTY `.ppk` file (export it with puttygen first), a missing or mismatched `END` line, an invalid base64 body, a truncated key, an unsupported key type. A public key in the _Public key_ field must be a valid `type base64 [comment]` line whose type matches its contents.
+
+**Normalisation**: Windows line endings are converted and the key is stored with exactly one trailing newline. OpenSSH refuses keys without one.
+
+**Shown after saving**:
+
+- the algorithm and size, e.g. `ED25519`, `RSA 4096`, `ECDSA P-256`;
+- the `SHA256:` fingerprint, identical to `ssh-keygen -lf`. It is available for every OpenSSH key, including passphrase-protected ones, and for unencrypted PEM keys;
+- whether the key is passphrase-protected, with a warning if it is and no passphrase is stored;
+- the public key in `authorized_keys` form when none was stored. The editor offers to fill it in.
+
+Fingerprints are computed in your browser or CLI from the decrypted key. The server never sees them.
+
+## Sharing and key handover
+
+1. A project owner or an org owner shares the project with an email address and a role.
+2. **Existing account**: the person becomes a member at once with status _awaiting key_. They also join the org as a member if they were not in it.
+3. **No account yet**: an invite is created and emailed if SMTP is configured; otherwise the link is shown to pass on. It expires in 14 days. Registering with it creates the membership.
+4. The server cannot produce the recipient's copy of the project key. The next time a **project owner** uses the dashboard or CLI, their client seals the key to the recipient's public key. If the person sharing is a project owner, that happens immediately.
+
+Org invites work the same way: an org owner adds an email as `owner` or `member`, and an unknown address gets an invite link.
+
+**Agent shares**: shares made through MCP are recorded like any other. With _Ask me before an agent share takes effect_ turned on (Settings, or `crypwt token agent-shares confirm`), each one waits in a banner for you to approve or decline.
+
+**Verifying keys**: the server distributes public keys. For sensitive projects compare the key fingerprint shown in Members, Settings or `crypwt whoami` with the person out of band.
+
+## Removing people and key rotation
+
+- Removing someone from a project, or someone leaving, flags the project. The next project owner client replaces the project key and re-encrypts every stored version, all in one transaction.
+- Removing someone from an **organization** also removes them from every project in it, and flags each project they held a key for. It is refused while they are the only owner of a project there; make someone else owner first.
+- Rotation stops a removed member from decrypting anything new. They may have kept what they saw, so change any secret they had access to.
+
+## CLI
+
+```sh
+crypwt register --url https://vault.example.com/api
+crypwt login
+
+# organizations
+crypwt org create acme            # create and select
+crypwt org list
+crypwt org use acme
+crypwt org members
+crypwt org add dev@example.com --role member   # or --role owner
+crypwt org role dev@example.com owner
+crypwt org remove dev@example.com
+crypwt org rename "Acme Inc"
+crypwt org delete acme            # only when it has no projects
+
+# projects (in the selected org; --org overrides)
+crypwt project create backend
+crypwt project list               # --all for every org
+crypwt project use backend
+crypwt project delete backend
+crypwt members
+crypwt share dev@example.com --role editor     # owner | editor | viewer
+crypwt unshare dev@example.com
+crypwt audit
+
+# secrets
+crypwt secret set db-root
+crypwt secret get db-root -f password
+crypwt env push .env && crypwt run -- npm start
+crypwt ssh add deploy ~/.ssh/id_ed25519        # validates, prints type and fingerprint
+crypwt ssh get deploy -o ./deploy_key
+crypwt totp add github && crypwt totp code github
+
+# agents
+crypwt token create my-agent
+```
+
+`CRYPWT_ORG` and `CRYPWT_PROJECT` select an org or project for one command. `-p <project>` does the same for project commands. `crypwt --help` lists everything.
+
+## MCP for agents
+
+The API serves a stateless MCP endpoint at `/api/mcp`. Create a token in **Account settings > Agents** or with `crypwt token create <name>`, then:
+
+```sh
+claude mcp add --transport http crypwt https://vault.example.com/api/mcp \
+  --header "Authorization: Bearer cwt_..."
+```
+
+A token opens the MCP endpoint and nothing else. No REST route accepts it, and **no tool returns a secret value or ciphertext**. Tools act with the permissions of the token's owner.
+
+| Tool                  | Arguments                                                                | Returns / does                                                                                          |
+| --------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| `list_orgs`           | none                                                                     | Orgs you belong to: `id`, `name`, `role`, `projects`, `members`                                         |
+| `list_projects`       | `org?`                                                                   | Projects you can see: `org`, `name`, `access` (`member` or `org_owner`), `role`, `accessStatus`, counts |
+| `list_secrets`        | `project`, `org?`                                                        | Labels, types, versions, update times. Project members only.                                            |
+| `list_members`        | `project`, `org?`                                                        | Members with role and key status, plus pending invites                                                  |
+| `share_project`       | `project`, `email`, `role` (`viewer` default, `editor`, `owner`), `org?` | Grants access, or creates an invite. Needs project owner or org owner.                                  |
+| `revoke_access`       | `project`, `email`, `org?`                                               | Removes a member, or cancels their invite                                                               |
+| `list_pending_shares` | none                                                                     | Grants waiting for a key handover in projects you own                                                   |
+
+`project` and `org` accept a name or id; names are case-insensitive. When a project name exists in several orgs, pass `org` or use the id.
+
+The server instructions tell the agent to share or revoke only when you have asked it to, and to repeat the email and role back to you.
+
+## Audit log
+
+Every write and every secret read is recorded with actor, channel (`web`, `cli`, `mcp`), target and IP.
+
+- **Project activity** (project owners, org owners): the project's own events. They are deleted along with the project.
+- **Org activity** (org owners): org events plus events from all of its projects, including `project.delete`, which stays after the project is gone.
+
+Recorded actions include `org.create`, `org.member_add`, `org.member_remove`, `org.member_role`, `org.invite`, `project.create`, `project.update`, `project.delete`, `member.share`, `member.invite`, `member.remove`, `member.role`, `member.key_handover`, `project.rotate_key`, `secret.create`, `secret.update`, `secret.rename`, `secret.read`, `secret.read_many` and `secret.delete`.
+
+## Upgrading from a version without organizations
+
+Migrations run when the API starts. Migration `0001_orgs` does the following:
+
+1. Folds the old `admin` project role into `owner`.
+2. Creates a personal organization for every user who owned a project, named after their email local part, with them as org owner.
+3. Moves each project into the org of its longest-standing owner.
+4. Adds every other project member to that org as a member.
+5. Places projects whose owners no longer exist in an **Imported** org owned by the instance admins.
+
+No keys or ciphertext change; existing access stays exactly as it was. Rename or reorganise the generated orgs afterwards from Organization settings.
