@@ -25,8 +25,12 @@ const schema = z.object({
     return key;
   }),
   ALLOW_OPEN_SIGNUP: bool,
-  /** Set only when a reverse proxy you control sets X-Forwarded-For. */
-  TRUST_PROXY: bool,
+  /**
+   * Number of reverse proxies you control between the client and this server.
+   * The client address is read that many entries from the right of X-Forwarded-For,
+   * so a value the client sends itself is never trusted. 0 ignores the header.
+   */
+  TRUST_PROXY: z.coerce.number().int().min(0).max(5).default(0),
   SMTP_URL: z.string().optional(),
   MAIL_FROM: z.string().default('crypwt <no-reply@localhost>'),
 });
@@ -39,7 +43,7 @@ export interface Config {
   webOrigin: string;
   encryptionKey: Buffer;
   allowOpenSignup: boolean;
-  trustProxy: boolean;
+  trustProxy: number;
   smtpUrl?: string;
   mailFrom: string;
   cookieSecure: boolean;

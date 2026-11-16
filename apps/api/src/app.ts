@@ -20,9 +20,15 @@ export function createApp(deps: Deps) {
 
   app.use('*', async (c, next) => {
     let ip = 'unknown';
-    const forwarded = config.trustProxy ? c.req.header('x-forwarded-for') : undefined;
-    if (forwarded) {
-      ip = forwarded.split(',')[0]!.trim();
+    const forwarded = config.trustProxy > 0 ? c.req.header('x-forwarded-for') : undefined;
+    const hops =
+      forwarded
+        ?.split(',')
+        .map((part) => part.trim())
+        .filter(Boolean) ?? [];
+    if (hops.length > 0) {
+      // Each trusted proxy appends the address it saw; anything further left is client-supplied.
+      ip = hops[Math.max(0, hops.length - config.trustProxy)]!;
     } else {
       try {
         ip = getConnInfo(c).remote.address ?? 'unknown';

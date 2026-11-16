@@ -48,7 +48,7 @@ export async function createHarness(overrides: Partial<Config> = {}, limiter?: R
     webOrigin: WEB_ORIGIN,
     encryptionKey: Buffer.alloc(32, 7),
     allowOpenSignup: false,
-    trustProxy: false,
+    trustProxy: 0,
     mailFrom: 'test@localhost',
     cookieSecure: true,
     ...overrides,
