@@ -1,5 +1,6 @@
 import { Command } from 'commander';
 import { registerAccountCommands } from './commands/account';
+import { registerOrgCommands } from './commands/orgs';
 import { registerProjectCommands } from './commands/projects';
 import { registerSecretCommands } from './commands/secrets';
 import { CliError } from './prompt';
@@ -18,6 +19,7 @@ program
   .showHelpAfterError('(run with --help for usage)');
 
 registerAccountCommands(program);
+registerOrgCommands(program);
 registerProjectCommands(program);
 registerSecretCommands(program);
 

@@ -1,0 +1,84 @@
+import {
+  createOrgRequest,
+  orgMemberRequest,
+  updateOrgMemberRequest,
+  updateOrgRequest,
+} from '@crypwt/shared';
+import { Hono } from 'hono';
+import type { AppEnv, Deps } from '../context';
+import { idParam, parseBody } from '../lib/http';
+import { requireSession } from '../lib/sessions';
+import {
+  addOrgMember,
+  createOrg,
+  deleteOrg,
+  getOrg,
+  listOrgMembers,
+  listOrgs,
+  orgAudit,
+  removeOrgMember,
+  renameOrg,
+  revokeOrgInvite,
+  setOrgMemberRole,
+} from '../services/orgs';
+
+export function orgRoutes(deps: Deps) {
+  const { db } = deps;
+  const app = new Hono<AppEnv>();
+  app.use('*', requireSession(deps));
+
+  app.get('/', async (c) => c.json({ orgs: await listOrgs(db, c.get('auth').user.id) }));
+
+  app.post('/', async (c) => {
+    const { name } = await parseBody(c, createOrgRequest);
+    return c.json(await createOrg(deps, c.get('auth'), name), 201);
+  });
+
+  app.get('/:orgId', async (c) =>
+    c.json(await getOrg(db, c.get('auth').user.id, idParam(c, 'orgId'))),
+  );
+
+  app.patch('/:orgId', async (c) => {
+    const { name } = await parseBody(c, updateOrgRequest);
+    return c.json(await renameOrg(deps, c.get('auth'), idParam(c, 'orgId'), name));
+  });
+
+  app.delete('/:orgId', async (c) => {
+    await deleteOrg(deps, c.get('auth'), idParam(c, 'orgId'));
+    return c.body(null, 204);
+  });
+
+  app.get('/:orgId/audit', async (c) =>
+    c.json({ entries: await orgAudit(db, c.get('auth'), idParam(c, 'orgId')) }),
+  );
+
+  app.get('/:orgId/members', async (c) =>
+    c.json(await listOrgMembers(db, c.get('auth'), idParam(c, 'orgId'))),
+  );
+
+  app.post('/:orgId/members', async (c) => {
+    const body = await parseBody(c, orgMemberRequest);
+    return c.json(
+      await addOrgMember(deps, c.get('auth'), idParam(c, 'orgId'), body.email, body.role),
+      201,
+    );
+  });
+
+  app.patch('/:orgId/members/:userId', async (c) => {
+    const { role } = await parseBody(c, updateOrgMemberRequest);
+    await setOrgMemberRole(deps, c.get('auth'), idParam(c, 'orgId'), idParam(c, 'userId'), role);
+    return c.body(null, 204);
+  });
+
+  app.delete('/:orgId/members/:userId', async (c) => {
+    await removeOrgMember(deps, c.get('auth'), idParam(c, 'orgId'), idParam(c, 'userId'));
+    return c.body(null, 204);
+  });
+
+  app.delete('/:orgId/invites/:inviteId', async (c) => {
+    await revokeOrgInvite(deps, c.get('auth'), idParam(c, 'orgId'), idParam(c, 'inviteId'));
+    return c.body(null, 204);
+  });
+
+  return app;
+}

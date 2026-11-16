@@ -43,8 +43,23 @@ async function failure(promise: Promise<unknown>): Promise<ApiError> {
 
 const LOGIN = { username: 'svc-admin-user', password: 'S3cr3t-value-do-not-leak' };
 
+/** Each test user gets one personal org, created on first use. */
+const orgs = new WeakMap<TestUser, string>();
+async function orgOf(user: TestUser): Promise<string> {
+  let orgId = orgs.get(user);
+  if (!orgId) {
+    orgId = (await user.api.orgs.create({ name: `${user.email.split('@')[0]}-org` })).id;
+    orgs.set(user, orgId);
+  }
+  return orgId;
+}
+
+async function newProject(owner: TestUser, name: string) {
+  return owner.vault.createProject(await orgOf(owner), name);
+}
+
 async function projectWithSecret(owner: TestUser, name = 'backend') {
-  const project = await owner.vault.createProject(name);
+  const project = await newProject(owner, name);
   const secret = await owner.vault.createSecret(project, {
     label: 'db-root',
     type: 'login',
@@ -293,7 +308,7 @@ describe('secrets', () => {
 
   it('validates typed payloads on the client before encrypting', async () => {
     const alice = await h.signUp('alice@example.com');
-    const project = await alice.vault.createProject('p');
+    const project = await newProject(alice, 'p');
     await expect(
       alice.vault.createSecret(project, {
         label: 'k',
@@ -329,7 +344,7 @@ describe('authorization', () => {
   let secretId: string;
 
   /** Shares, then runs the owner's client so the key is handed over. */
-  async function grant(user: TestUser, role: 'admin' | 'editor' | 'viewer') {
+  async function grant(user: TestUser, role: 'owner' | 'editor' | 'viewer') {
     await alice.api.members.share(projectId, { email: user.email, role });
     await alice.vault.fulfilKeyRequests();
   }
@@ -396,30 +411,35 @@ describe('authorization', () => {
     );
   });
 
-  it('limits what an admin can grant and protects the owner', async () => {
-    await grant(bob, 'admin');
-    expect(
-      (await failure(bob.api.members.share(projectId, { email: carol.email, role: 'admin' })))
-        .status,
-    ).toBe(403);
+  it('lets a co-owner manage members but never remove the last owner', async () => {
+    await grant(bob, 'owner');
     await bob.api.members.share(projectId, { email: carol.email, role: 'editor' });
-    expect((await failure(bob.api.members.remove(projectId, alice.vault.account.id))).status).toBe(
-      403,
-    );
+    await bob.api.members.setRole(projectId, carol.vault.account.id, 'viewer');
     expect(
-      (await failure(bob.api.members.setRole(projectId, alice.vault.account.id, 'viewer'))).status,
-    ).toBe(403);
-    expect((await failure(bob.api.projects.remove(projectId))).status).toBe(403);
+      (await failure(bob.api.members.setRole(projectId, bob.vault.account.id, 'viewer'))).status,
+    ).toBe(400);
+
+    // Two owners: one may step down or be removed, but not both.
+    await bob.api.members.setRole(projectId, alice.vault.account.id, 'editor');
     expect(
-      (await failure(alice.api.members.remove(projectId, alice.vault.account.id))).status,
-    ).toBe(403);
+      await failure(alice.api.members.setRole(projectId, bob.vault.account.id, 'viewer')),
+    ).toMatchObject({ status: 403 });
+    expect(await failure(bob.api.members.remove(projectId, bob.vault.account.id))).toMatchObject({
+      status: 403,
+      code: 'owner_required',
+    });
+    await bob.api.members.setRole(projectId, alice.vault.account.id, 'owner');
+    await alice.api.members.remove(projectId, bob.vault.account.id);
+    expect(
+      await failure(alice.api.members.remove(projectId, alice.vault.account.id)),
+    ).toMatchObject({ status: 403, code: 'owner_required' });
   });
 
   it('refuses a role outside the assignable set', async () => {
     const response = await h.request(`/v1/projects/${projectId}/members`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${alice.token}` },
-      body: JSON.stringify({ email: bob.email, role: 'owner' }),
+      body: JSON.stringify({ email: bob.email, role: 'admin' }),
     });
     expect(response.status).toBe(400);
   });
@@ -640,6 +660,7 @@ describe('mcp', () => {
     const tools = await h.mcp(token, 'tools/list');
     expect(tools.body.result.tools.map((t: { name: string }) => t.name).sort()).toEqual([
       'list_members',
+      'list_orgs',
       'list_pending_shares',
       'list_projects',
       'list_secrets',

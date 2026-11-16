@@ -1,5 +1,4 @@
 import {
-  canManageRole,
   createProjectRequest,
   fulfilKeyRequest,
   instanceInviteRequest,
@@ -7,6 +6,7 @@ import {
   shareRequest,
   updateMemberRequest,
   updateProjectRequest,
+  idSchema,
   type AuditEntry,
   type RotationMaterial,
 } from '@crypwt/shared';
@@ -26,7 +26,15 @@ import {
   parseBody,
 } from '../lib/http';
 import { requireSession } from '../lib/sessions';
-import { getProject, listProjects, lockProject, requireMembership } from '../services/access';
+import {
+  countOwners,
+  getProject,
+  listProjects,
+  lockProject,
+  requireMembership,
+  requireOrgRole,
+  requireProjectManager,
+} from '../services/access';
 import {
   inviteToInstance,
   listKeyRequests,
@@ -43,18 +51,25 @@ export function projectRoutes(deps: Deps) {
   const app = new Hono<AppEnv>();
   app.use('*', requireSession(deps));
 
-  app.get('/projects', async (c) =>
-    c.json({ projects: await listProjects(db, c.get('auth').user.id) }),
-  );
+  app.get('/projects', async (c) => {
+    const orgId = c.req.query('orgId');
+    if (orgId !== undefined && !idSchema.safeParse(orgId).success) {
+      throw badRequest('invalid orgId');
+    }
+    return c.json({ projects: await listProjects(db, c.get('auth').user.id, { orgId }) });
+  });
 
   app.post('/projects', async (c) => {
     const auth = c.get('auth');
     const body = await parseBody(c, createProjectRequest);
+    // Any member of the org may start a project in it and becomes its owner.
+    await requireOrgRole(db, body.orgId, auth.user.id, 'member');
     await db.transaction(async (tx) => {
       const inserted = await tx
         .insert(schema.projects)
         .values({
           id: body.id,
+          orgId: body.orgId,
           name: body.name,
           description: body.description,
           createdBy: auth.user.id,
@@ -84,7 +99,7 @@ export function projectRoutes(deps: Deps) {
     const auth = c.get('auth');
     const projectId = idParam(c, 'projectId');
     const body = await parseBody(c, updateProjectRequest);
-    await requireMembership(db, projectId, auth.user.id, { role: 'admin' });
+    await requireProjectManager(db, projectId, auth.user.id);
     await db.update(schema.projects).set(body).where(eq(schema.projects.id, projectId));
     await audit(db, auth, { action: 'project.update', projectId, target: body.name });
     return c.json(await getProject(db, auth.user.id, projectId));
@@ -93,16 +108,16 @@ export function projectRoutes(deps: Deps) {
   app.delete('/projects/:projectId', async (c) => {
     const auth = c.get('auth');
     const projectId = idParam(c, 'projectId');
-    const { project } = await requireMembership(db, projectId, auth.user.id, { role: 'owner' });
+    const { project } = await requireProjectManager(db, projectId, auth.user.id);
     await db.delete(schema.projects).where(eq(schema.projects.id, projectId));
-    // The project row is gone, so this entry is recorded without a project reference.
-    await audit(db, auth, { action: 'project.delete', target: project.name });
+    // The project row is gone, so this entry is recorded against the org only.
+    await audit(db, auth, { action: 'project.delete', orgId: project.orgId, target: project.name });
     return c.body(null, 204);
   });
 
   app.get('/projects/:projectId/audit', async (c) => {
     const projectId = idParam(c, 'projectId');
-    await requireMembership(db, projectId, c.get('auth').user.id, { role: 'admin' });
+    await requireProjectManager(db, projectId, c.get('auth').user.id);
     const rows = await db
       .select({ entry: schema.auditLog, actorEmail: schema.users.email })
       .from(schema.auditLog)
@@ -140,32 +155,35 @@ export function projectRoutes(deps: Deps) {
     const projectId = idParam(c, 'projectId');
     const userId = idParam(c, 'userId');
     const { role } = await parseBody(c, updateMemberRequest);
-    const membership = await requireMembership(db, projectId, auth.user.id, { role: 'admin' });
-
-    const [target] = await db
-      .select({ role: schema.projectMembers.role })
-      .from(schema.projectMembers)
-      .where(
-        and(
-          eq(schema.projectMembers.projectId, projectId),
-          eq(schema.projectMembers.userId, userId),
-        ),
-      )
-      .limit(1);
-    if (!target) throw notFound('member not found');
     if (userId === auth.user.id) throw badRequest('you cannot change your own role');
-    if (!canManageRole(membership.role, target.role) || !canManageRole(membership.role, role)) {
-      throw forbidden(`a project ${membership.role} cannot make this change`, 'insufficient_role');
-    }
-    await db
-      .update(schema.projectMembers)
-      .set({ role })
-      .where(
-        and(
-          eq(schema.projectMembers.projectId, projectId),
-          eq(schema.projectMembers.userId, userId),
-        ),
-      );
+
+    await db.transaction(async (tx) => {
+      await lockProject(tx, projectId, 'update');
+      await requireProjectManager(tx, projectId, auth.user.id);
+      const [target] = await tx
+        .select({ role: schema.projectMembers.role })
+        .from(schema.projectMembers)
+        .where(
+          and(
+            eq(schema.projectMembers.projectId, projectId),
+            eq(schema.projectMembers.userId, userId),
+          ),
+        )
+        .limit(1);
+      if (!target) throw notFound('member not found');
+      if (target.role === 'owner' && role !== 'owner' && (await countOwners(tx, projectId)) <= 1) {
+        throw forbidden('a project needs at least one owner', 'owner_required');
+      }
+      await tx
+        .update(schema.projectMembers)
+        .set({ role })
+        .where(
+          and(
+            eq(schema.projectMembers.projectId, projectId),
+            eq(schema.projectMembers.userId, userId),
+          ),
+        );
+    });
     await audit(db, auth, { action: 'member.role', projectId, target: `${userId} to ${role}` });
     return c.body(null, 204);
   });
@@ -193,7 +211,7 @@ export function projectRoutes(deps: Deps) {
     const body = await parseBody(c, fulfilKeyRequest);
 
     await db.transaction(async (tx) => {
-      await requireMembership(tx, projectId, auth.user.id, { role: 'admin' });
+      await requireMembership(tx, projectId, auth.user.id, { role: 'owner' });
       const project = await lockProject(tx, projectId, 'share');
       if (project.keyVersion !== body.keyVersion) {
         throw conflict('project key has been rotated, retry', 'stale_key_version');
@@ -229,7 +247,7 @@ export function projectRoutes(deps: Deps) {
   app.get('/projects/:projectId/rotation', async (c) => {
     const auth = c.get('auth');
     const projectId = idParam(c, 'projectId');
-    const { project } = await requireMembership(db, projectId, auth.user.id, { role: 'admin' });
+    const { project } = await requireMembership(db, projectId, auth.user.id, { role: 'owner' });
     const members = await db
       .select({
         userId: schema.users.id,
@@ -276,7 +294,7 @@ export function projectRoutes(deps: Deps) {
       const body = await parseBody(c, rotateProjectRequest);
 
       await db.transaction(async (tx) => {
-        await requireMembership(tx, projectId, auth.user.id, { role: 'admin' });
+        await requireMembership(tx, projectId, auth.user.id, { role: 'owner' });
         // Exclusive lock: writers take a shared lock, so nothing lands under the old key midway.
         const project = await lockProject(tx, projectId, 'update');
         if (body.keyVersion !== project.keyVersion + 1) {

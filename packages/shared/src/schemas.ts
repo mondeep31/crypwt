@@ -28,25 +28,30 @@ export const kdfParamsSchema = z.object({
   parallelism: z.number().int().min(1).max(8),
 });
 
-export const ROLES = ['owner', 'admin', 'editor', 'viewer'] as const;
+export const ROLES = ['owner', 'editor', 'viewer'] as const;
 export const roleSchema = z.enum(ROLES);
 export type Role = z.infer<typeof roleSchema>;
 
-export const ASSIGNABLE_ROLES = ['admin', 'editor', 'viewer'] as const;
-export const assignableRoleSchema = z.enum(ASSIGNABLE_ROLES);
-export type AssignableRole = z.infer<typeof assignableRoleSchema>;
+export const ASSIGNABLE_ROLES = ROLES;
+export const assignableRoleSchema = roleSchema;
+export type AssignableRole = Role;
 
-const ROLE_RANK: Record<Role, number> = { viewer: 0, editor: 1, admin: 2, owner: 3 };
-export function roleAtLeast(role: Role, minimum: Role): boolean {
-  return ROLE_RANK[role] >= ROLE_RANK[minimum];
-}
-/** Owners manage everyone; admins manage only editors and viewers. */
-export function canManageRole(actor: Role, target: Role): boolean {
-  return actor === 'owner'
-    ? target !== 'owner'
-    : actor === 'admin' && ROLE_RANK[target] < ROLE_RANK.admin;
+export const ORG_ROLES = ['owner', 'member'] as const;
+export const orgRoleSchema = z.enum(ORG_ROLES);
+export type OrgRole = z.infer<typeof orgRoleSchema>;
+
+const ROLE_RANK: Record<Role, number> = { viewer: 0, editor: 1, owner: 2 };
+export function roleAtLeast(role: Role | null | undefined, minimum: Role): boolean {
+  return !!role && ROLE_RANK[role] >= ROLE_RANK[minimum];
 }
 
+/**
+ * Who may manage a project's membership: its owners, and the owners of the
+ * organization it belongs to. Editors and viewers manage nobody.
+ */
+export function canManageProject(projectRole: Role | null | undefined, orgRole?: OrgRole | null) {
+  return projectRole === 'owner' || orgRole === 'owner';
+}
 const nameSchema = z.string().trim().min(1).max(80);
 export const labelSchema = z
   .string()
@@ -109,8 +114,14 @@ export const createTokenRequest = z.object({
   expiresInDays: z.number().int().min(1).max(365).optional(),
 });
 
+export const createOrgRequest = z.object({ name: nameSchema });
+export const updateOrgRequest = z.object({ name: nameSchema });
+export const orgMemberRequest = z.object({ email: emailSchema, role: orgRoleSchema });
+export const updateOrgMemberRequest = z.object({ role: orgRoleSchema });
+
 export const createProjectRequest = z.object({
   id: idSchema,
+  orgId: idSchema,
   name: nameSchema,
   description: z.string().trim().max(280).default(''),
   wrappedProjectKey: wrappedKeySchema,
@@ -172,6 +183,8 @@ export type LoginRequest = z.input<typeof loginRequest>;
 export type ChangePasswordRequest = z.infer<typeof changePasswordRequest>;
 export type RecoverCompleteRequest = z.infer<typeof recoverCompleteRequest>;
 export type RotateRecoveryKeyRequest = z.infer<typeof rotateRecoveryKeyRequest>;
+export type CreateOrgRequest = z.infer<typeof createOrgRequest>;
+export type OrgMemberRequest = z.infer<typeof orgMemberRequest>;
 export type CreateProjectRequest = z.input<typeof createProjectRequest>;
 export type UpdateProjectRequest = z.infer<typeof updateProjectRequest>;
 export type ShareRequest = z.infer<typeof shareRequest>;

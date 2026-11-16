@@ -10,7 +10,6 @@ import {
   wrapProjectKey,
 } from '@crypwt/crypto';
 import type { ApiClient } from './api-client';
-import { roleAtLeast } from './schemas';
 import {
   normalizePayload,
   secretPayloadSchema,
@@ -94,11 +93,12 @@ export class Vault {
     return key;
   }
 
-  async createProject(name: string, description = ''): Promise<Project> {
+  async createProject(orgId: string, name: string, description = ''): Promise<Project> {
     const id = crypto.randomUUID();
     const projectKey = generateProjectKey();
     const project = await this.api.projects.create({
       id,
+      orgId,
       name,
       description,
       wrappedProjectKey: wrapProjectKey(this.account.publicKey, projectKey, id, 1),
@@ -234,11 +234,8 @@ export class Vault {
     const rotated: Project[] = [];
     const { projects } = await this.api.projects.list();
     for (const project of projects) {
-      if (
-        project.needsRotation &&
-        project.status === 'active' &&
-        roleAtLeast(project.role, 'admin')
-      ) {
+      // Rotation needs the current key, so only project owners holding it can do it.
+      if (project.needsRotation && project.status === 'active' && project.role === 'owner') {
         rotated.push(await this.rotateProject(project));
       }
     }

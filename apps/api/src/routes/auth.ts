@@ -11,7 +11,7 @@ import {
   type RecoverStartResponse,
   type SignupMode,
 } from '@crypwt/shared';
-import { and, count, eq, gt, isNotNull, sql } from 'drizzle-orm';
+import { and, count, eq, gt, isNotNull, or, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import type { AppEnv, Deps, UserRow } from '../context';
 import type { Db, Tx } from '../db';
@@ -146,13 +146,33 @@ export function authRoutes(deps: Deps) {
       const user = created as UserRow;
 
       if (invited) {
-        // Every pending grant for this address becomes a membership awaiting its key.
+        // Every pending grant for this address becomes a membership: org invites join
+        // the org, project invites join the project (awaiting its key) and its org.
         const grants = await tx
           .select()
           .from(schema.invites)
-          .where(and(eq(schema.invites.email, body.email), isNotNull(schema.invites.projectId)));
+          .where(
+            and(
+              eq(schema.invites.email, body.email),
+              or(isNotNull(schema.invites.projectId), isNotNull(schema.invites.orgId)),
+            ),
+          );
         for (const grant of grants) {
-          if (grant.expiresAt <= new Date() || !grant.projectId) continue;
+          if (grant.expiresAt <= new Date()) continue;
+          if (grant.orgId) {
+            const role = grant.orgRole ?? 'member';
+            const insert = tx
+              .insert(schema.orgMembers)
+              .values({ orgId: grant.orgId, userId: user.id, role });
+            // An owner grant wins over a member grant for the same org.
+            await (role === 'owner'
+              ? insert.onConflictDoUpdate({
+                  target: [schema.orgMembers.orgId, schema.orgMembers.userId],
+                  set: { role: 'owner' },
+                })
+              : insert.onConflictDoNothing());
+          }
+          if (!grant.projectId) continue;
           await tx
             .insert(schema.projectMembers)
             .values({

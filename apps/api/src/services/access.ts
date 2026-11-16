@@ -1,11 +1,20 @@
-import { roleAtLeast, type MemberStatus, type Project, type Role } from '@crypwt/shared';
-import { and, count, eq, sql } from 'drizzle-orm';
+import {
+  roleAtLeast,
+  type MemberStatus,
+  type OrgRole,
+  type Project,
+  type Role,
+} from '@crypwt/shared';
+import { and, count, eq, isNotNull, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, Tx } from '../db';
 import { schema } from '../db';
 import { forbidden, notFound } from '../lib/http';
 
+type ProjectRow = typeof schema.projects.$inferSelect;
+type OrgRow = typeof schema.organizations.$inferSelect;
+
 export interface Membership {
-  project: typeof schema.projects.$inferSelect;
+  project: ProjectRow;
   role: Role;
   status: MemberStatus;
   wrappedProjectKey: string | null;
@@ -20,9 +29,48 @@ export interface AccessRule {
   allowPending?: boolean;
 }
 
+/** What a project manager (project owner or org owner) is acting with. */
+export interface Management {
+  project: ProjectRow;
+  /** Null when the caller manages the project as org owner without being a member. */
+  role: Role | null;
+  orgRole: OrgRole | null;
+}
+
+export async function orgRoleOf(db: Db | Tx, orgId: string, userId: string) {
+  const [row] = await db
+    .select({ role: schema.orgMembers.role })
+    .from(schema.orgMembers)
+    .where(and(eq(schema.orgMembers.orgId, orgId), eq(schema.orgMembers.userId, userId)))
+    .limit(1);
+  return row?.role ?? null;
+}
+
+/** Org-scoped gate. Non-members get "not found", never "forbidden". */
+export async function requireOrgRole(
+  db: Db | Tx,
+  orgId: string,
+  userId: string,
+  minimum: OrgRole,
+): Promise<{ org: OrgRow; role: OrgRole }> {
+  const [row] = await db
+    .select({ org: schema.organizations, role: schema.orgMembers.role })
+    .from(schema.orgMembers)
+    .innerJoin(schema.organizations, eq(schema.organizations.id, schema.orgMembers.orgId))
+    .where(and(eq(schema.orgMembers.orgId, orgId), eq(schema.orgMembers.userId, userId)))
+    .limit(1);
+  if (!row) throw notFound('organization not found');
+  if (minimum === 'owner' && row.role !== 'owner') {
+    throw forbidden('requires the org owner role', 'insufficient_role');
+  }
+  return row;
+}
+
 /**
- * The single authorization gate for project-scoped data.
- * A caller who is not a member gets "not found", never "forbidden".
+ * The gate for anything that needs the project key or project membership:
+ * reading and writing secrets, key handover, rotation.
+ * A caller who is not a member gets "not found", except an org owner, who is
+ * told plainly that managing a project does not let them read it.
  */
 export async function requireMembership(
   db: Db | Tx,
@@ -38,7 +86,16 @@ export async function requireMembership(
       and(eq(schema.projectMembers.projectId, projectId), eq(schema.projectMembers.userId, userId)),
     )
     .limit(1);
-  if (!row) throw notFound('project not found');
+  if (!row) {
+    const project = await findProject(db, projectId);
+    if (project && (await orgRoleOf(db, project.orgId, userId)) === 'owner') {
+      throw forbidden(
+        'you manage this project as org owner but are not a member, so you cannot read it',
+        'no_project_key',
+      );
+    }
+    throw notFound('project not found');
+  }
   if (row.member.status !== 'active' && !rule.allowPending) {
     throw forbidden('your access is waiting for a key handover', 'pending_key');
   }
@@ -53,38 +110,95 @@ export async function requireMembership(
   };
 }
 
+/**
+ * The gate for managing a project without touching its contents: rename,
+ * delete, membership, invites, audit. Project owners and org owners pass.
+ */
+export async function requireProjectManager(
+  db: Db | Tx,
+  projectId: string,
+  userId: string,
+): Promise<Management> {
+  const project = await findProject(db, projectId);
+  if (!project) throw notFound('project not found');
+  const [member] = await db
+    .select({ role: schema.projectMembers.role })
+    .from(schema.projectMembers)
+    .where(
+      and(eq(schema.projectMembers.projectId, projectId), eq(schema.projectMembers.userId, userId)),
+    )
+    .limit(1);
+  const orgRole = await orgRoleOf(db, project.orgId, userId);
+  if (member?.role === 'owner' || orgRole === 'owner') {
+    return { project, role: member?.role ?? null, orgRole };
+  }
+  if (member) throw forbidden('requires the project owner or org owner role', 'insufficient_role');
+  throw notFound('project not found');
+}
+
+async function findProject(db: Db | Tx, projectId: string) {
+  const [project] = await db
+    .select()
+    .from(schema.projects)
+    .where(eq(schema.projects.id, projectId))
+    .limit(1);
+  return project;
+}
+
+/**
+ * Projects the user can see: those they are a member of, plus every project in
+ * an org they own (flagged `org_owner` and without a key when not a member).
+ */
 export async function listProjects(
   db: Db | Tx,
   userId: string,
-  projectId?: string,
+  filter: { orgId?: string; projectId?: string } = {},
 ): Promise<Project[]> {
+  const conditions: SQL[] = [
+    or(isNotNull(schema.projectMembers.userId), eq(schema.orgMembers.role, 'owner'))!,
+  ];
+  if (filter.orgId) conditions.push(eq(schema.projects.orgId, filter.orgId));
+  if (filter.projectId) conditions.push(eq(schema.projects.id, filter.projectId));
+
   const rows = await db
     .select({
       project: schema.projects,
+      orgName: schema.organizations.name,
       member: schema.projectMembers,
+      orgRole: schema.orgMembers.role,
       secretCount: sql<number>`(select count(*)::int from ${schema.secrets} where ${schema.secrets.projectId} = ${schema.projects.id})`,
       memberCount: sql<number>`(select count(*)::int from ${schema.projectMembers} pm where pm.project_id = ${schema.projects.id})`,
     })
-    .from(schema.projectMembers)
-    .innerJoin(schema.projects, eq(schema.projects.id, schema.projectMembers.projectId))
-    .where(
-      projectId
-        ? and(
-            eq(schema.projectMembers.userId, userId),
-            eq(schema.projectMembers.projectId, projectId),
-          )
-        : eq(schema.projectMembers.userId, userId),
+    .from(schema.projects)
+    .innerJoin(schema.organizations, eq(schema.organizations.id, schema.projects.orgId))
+    .leftJoin(
+      schema.projectMembers,
+      and(
+        eq(schema.projectMembers.projectId, schema.projects.id),
+        eq(schema.projectMembers.userId, userId),
+      ),
     )
-    .orderBy(schema.projects.name);
-  return rows.map(({ project, member, secretCount, memberCount }) => ({
+    .leftJoin(
+      schema.orgMembers,
+      and(eq(schema.orgMembers.orgId, schema.projects.orgId), eq(schema.orgMembers.userId, userId)),
+    )
+    .where(and(...conditions))
+    .orderBy(schema.organizations.name, schema.projects.name);
+
+  return rows.map(({ project, orgName, member, orgRole, secretCount, memberCount }) => ({
     id: project.id,
+    orgId: project.orgId,
+    orgName,
     name: project.name,
     description: project.description,
     keyVersion: project.keyVersion,
     needsRotation: project.needsRotation,
-    role: member.role,
-    status: member.status,
-    wrappedProjectKey: member.wrappedProjectKey,
+    access: member ? 'member' : 'org_owner',
+    role: member?.role ?? null,
+    orgRole: orgRole ?? null,
+    // An org owner outside the project holds no key; "pending_key" keeps clients from trying.
+    status: member?.status ?? 'pending_key',
+    wrappedProjectKey: member?.wrappedProjectKey ?? null,
     secretCount,
     memberCount,
     createdAt: project.createdAt.toISOString(),
@@ -92,7 +206,7 @@ export async function listProjects(
 }
 
 export async function getProject(db: Db | Tx, userId: string, projectId: string): Promise<Project> {
-  const [project] = await listProjects(db, userId, projectId);
+  const [project] = await listProjects(db, userId, { projectId });
   if (!project) throw notFound('project not found');
   return project;
 }

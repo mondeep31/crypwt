@@ -11,7 +11,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
-import type { GrantChannel, KdfParamsDto, MemberStatus, Role } from '@crypwt/shared';
+import type { GrantChannel, KdfParamsDto, MemberStatus, OrgRole, Role } from '@crypwt/shared';
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 
@@ -86,16 +86,50 @@ export const apiTokens = pgTable(
   (t) => [index('api_tokens_user_idx').on(t.userId)],
 );
 
-export const projects = pgTable('projects', {
-  /** Chosen by the creating client so it can be bound into the wrapped project key. */
-  id: uuid('id').primaryKey(),
+export const organizations = pgTable('organizations', {
+  id: uuid('id').primaryKey().defaultRandom(),
   name: text('name').notNull(),
-  description: text('description').notNull().default(''),
-  keyVersion: integer('key_version').notNull().default(1),
-  needsRotation: boolean('needs_rotation').notNull().default(false),
   createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
   createdAt: createdAt(),
 });
+
+/**
+ * Org owners manage every project in the org but hold no project key unless they
+ * are also a project member. Members are listed for sharing and housekeeping.
+ */
+export const orgMembers = pgTable(
+  'org_members',
+  {
+    orgId: uuid('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    role: text('role').$type<OrgRole>().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.orgId, t.userId] }), index('org_members_user_idx').on(t.userId)],
+);
+
+export const projects = pgTable(
+  'projects',
+  {
+    /** Chosen by the creating client so it can be bound into the wrapped project key. */
+    id: uuid('id').primaryKey(),
+    /** No cascade: an org can only be deleted once it has no projects left. */
+    orgId: uuid('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'restrict' }),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    keyVersion: integer('key_version').notNull().default(1),
+    needsRotation: boolean('needs_rotation').notNull().default(false),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => [index('projects_org_idx').on(t.orgId)],
+);
 
 export const projectMembers = pgTable(
   'project_members',
@@ -126,6 +160,9 @@ export const invites = pgTable(
     id: uuid('id').primaryKey().defaultRandom(),
     /** Null for an instance-level invite that only permits registration. */
     projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    /** Set for an invite into an organization; `orgRole` is then the role granted there. */
+    orgId: uuid('org_id').references(() => organizations.id, { onDelete: 'cascade' }),
+    orgRole: text('org_role').$type<OrgRole>(),
     email: text('email').notNull(),
     role: text('role').$type<Role>().notNull(),
     tokenHash: text('token_hash').notNull().unique(),
@@ -134,7 +171,11 @@ export const invites = pgTable(
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     createdAt: createdAt(),
   },
-  (t) => [index('invites_email_idx').on(t.email), index('invites_project_idx').on(t.projectId)],
+  (t) => [
+    index('invites_email_idx').on(t.email),
+    index('invites_project_idx').on(t.projectId),
+    index('invites_org_idx').on(t.orgId),
+  ],
 );
 
 export const secrets = pgTable(
@@ -177,9 +218,13 @@ export const auditLog = pgTable(
     via: text('via').notNull(),
     action: text('action').notNull(),
     projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    orgId: uuid('org_id').references(() => organizations.id, { onDelete: 'cascade' }),
     target: text('target'),
     ip: text('ip'),
     createdAt: createdAt(),
   },
-  (t) => [index('audit_project_idx').on(t.projectId, t.createdAt)],
+  (t) => [
+    index('audit_project_idx').on(t.projectId, t.createdAt),
+    index('audit_org_idx').on(t.orgId, t.createdAt),
+  ],
 );

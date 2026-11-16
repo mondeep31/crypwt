@@ -2,7 +2,7 @@ import { fingerprint, fromBase64Url } from '@crypwt/crypto';
 import { ASSIGNABLE_ROLES, type AssignableRole } from '@crypwt/shared';
 import type { Command } from 'commander';
 import { CliError, confirm, info, out, table } from '../prompt';
-import { findProject, openApi, openVault } from '../session';
+import { findOrg, findProject, openApi, openVault } from '../session';
 import { readConfig, writeConfig } from '../store';
 
 const projectOf = (program: Command) => program.opts<{ project?: string }>().project;
@@ -13,35 +13,45 @@ export function registerProjectCommands(program: Command): void {
   project
     .command('list')
     .alias('ls')
-    .description('list projects you can access')
-    .action(async () => {
+    .description('list projects in the selected organization')
+    .option('-o, --org <name>', 'organization (default: the selected one)')
+    .option('-a, --all', 'list projects in every organization')
+    .action(async (opts: { org?: string; all?: boolean }) => {
       const { api } = await openApi();
-      const { projects } = await api.projects.list();
+      const orgId = opts.all ? undefined : (await findOrg(api, opts.org)).id;
+      const { projects } = await api.projects.list(orgId);
       const current = readConfig().project?.id;
       out(
         table(
           projects.map((p) => [
             p.id === current ? '*' : '',
+            p.orgName,
             p.name,
-            p.role,
-            p.status === 'active' ? '' : 'awaiting key',
+            p.role ?? 'org owner',
+            p.access === 'org_owner' ? 'manage only' : p.status === 'active' ? '' : 'awaiting key',
             String(p.secretCount),
             String(p.memberCount),
           ]),
-          ['', 'NAME', 'ROLE', 'STATE', 'SECRETS', 'MEMBERS'],
+          ['', 'ORG', 'NAME', 'ROLE', 'STATE', 'SECRETS', 'MEMBERS'],
         ),
       );
     });
 
   project
     .command('create <name>')
-    .description('create a project and select it')
+    .description('create a project in the selected organization and select it')
     .option('-d, --description <text>')
-    .action(async (name: string, opts: { description?: string }) => {
+    .option('-o, --org <name>', 'organization (default: the selected one)')
+    .action(async (name: string, opts: { description?: string; org?: string }) => {
       const vault = await openVault();
-      const created = await vault.createProject(name, opts.description);
-      writeConfig({ ...readConfig(), project: { id: created.id, name: created.name } });
-      info(`Created and selected "${created.name}".`);
+      const org = await findOrg(vault.api, opts.org);
+      const created = await vault.createProject(org.id, name, opts.description);
+      writeConfig({
+        ...readConfig(),
+        org: { id: org.id, name: org.name },
+        project: { id: created.id, name: created.name },
+      });
+      info(`Created "${created.name}" in ${org.name} and selected it.`);
     });
 
   project
@@ -50,8 +60,12 @@ export function registerProjectCommands(program: Command): void {
     .action(async (name: string) => {
       const { api } = await openApi();
       const found = await findProject(api, name);
-      writeConfig({ ...readConfig(), project: { id: found.id, name: found.name } });
-      info(`Using "${found.name}".`);
+      writeConfig({
+        ...readConfig(),
+        org: { id: found.orgId, name: found.orgName },
+        project: { id: found.id, name: found.name },
+      });
+      info(`Using "${found.name}" in ${found.orgName}.`);
     });
 
   project

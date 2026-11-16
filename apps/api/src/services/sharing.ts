@@ -1,5 +1,4 @@
 import {
-  canManageRole,
   type AssignableRole,
   type Invite,
   type KeyRequest,
@@ -15,11 +14,11 @@ import { schema } from '../db';
 import { audit } from '../lib/audit';
 import { badRequest, conflict, forbidden, notFound } from '../lib/http';
 import { newToken } from '../lib/secrets';
-import { lockProject, requireMembership } from './access';
+import { countOwners, lockProject, requireMembership, requireProjectManager } from './access';
 
-const INVITE_TTL_MS = 14 * 24 * 60 * 60_000;
+export const INVITE_TTL_MS = 14 * 24 * 60 * 60_000;
 
-function inviteUrl(deps: Deps, token: string, email: string): string {
+export function inviteUrl(deps: Deps, token: string, email: string): string {
   const url = new URL('/register', deps.config.webOrigin);
   url.searchParams.set('invite', token);
   url.searchParams.set('email', email);
@@ -42,14 +41,10 @@ export async function shareProject(
   role: AssignableRole,
 ): Promise<ShareResponse> {
   const { db } = deps;
-  const membership = await requireMembership(db, projectId, actor.user.id, { role: 'admin' });
-  if (!canManageRole(membership.role, role)) {
-    throw forbidden(
-      `a project ${membership.role} cannot grant the ${role} role`,
-      'insufficient_role',
-    );
+  const management = await requireProjectManager(db, projectId, actor.user.id);
+  if (email === actor.user.email && management.role) {
+    throw badRequest('you already have access to this project');
   }
-  if (email === actor.user.email) throw badRequest('you already have access to this project');
 
   const [recipient] = await db
     .select({ id: schema.users.id })
@@ -71,6 +66,7 @@ export async function shareProject(
       .onConflictDoNothing()
       .returning({ userId: schema.projectMembers.userId });
     if (inserted.length === 0) throw conflict(`${email} already has access`, 'already_member');
+    await joinOrg(db, management.project.orgId, recipient.id);
     await audit(db, actor, { action: 'member.share', projectId, target: `${email} as ${role}` });
     return { outcome: 'shared', email, role };
   }
@@ -83,6 +79,8 @@ export async function shareProject(
       .where(and(eq(schema.invites.projectId, projectId), eq(schema.invites.email, email)));
     await tx.insert(schema.invites).values({
       projectId,
+      orgId: management.project.orgId,
+      orgRole: 'member',
       email,
       role,
       tokenHash: hash,
@@ -97,7 +95,7 @@ export async function shareProject(
   const emailed = await deps.mailer.sendInvite(
     email,
     actor.user.email,
-    membership.project.name,
+    { kind: 'project', name: management.project.name },
     url,
   );
   return { outcome: 'invited', email, role, emailed, inviteUrl: emailed ? undefined : url };
@@ -139,12 +137,32 @@ export async function inviteToInstance(
   };
 }
 
+/** Adds a user to an org as a plain member unless they already belong to it. */
+export async function joinOrg(db: Db | Tx, orgId: string, userId: string): Promise<void> {
+  await db
+    .insert(schema.orgMembers)
+    .values({ orgId, userId, role: 'member' })
+    .onConflictDoNothing();
+}
+
+/** Project members and the org's owners may see who has access. */
+async function requireProjectVisible(db: Db | Tx, projectId: string, userId: string) {
+  const [member] = await db
+    .select({ userId: schema.projectMembers.userId })
+    .from(schema.projectMembers)
+    .where(
+      and(eq(schema.projectMembers.projectId, projectId), eq(schema.projectMembers.userId, userId)),
+    )
+    .limit(1);
+  if (!member) await requireProjectManager(db, projectId, userId);
+}
+
 export async function listMembers(
   db: Db | Tx,
   actor: Actor,
   projectId: string,
 ): Promise<MembersResponse> {
-  await requireMembership(db, projectId, actor.user.id, { role: 'viewer', allowPending: true });
+  await requireProjectVisible(db, projectId, actor.user.id);
   const memberRows = await db
     .select({
       member: schema.projectMembers,
@@ -193,10 +211,11 @@ export async function removeMember(
   return deps.db.transaction(async (tx) => {
     const leaving = targetUserId === actor.user.id;
     await lockProject(tx, projectId, 'update');
-    const membership = await requireMembership(tx, projectId, actor.user.id, {
-      role: leaving ? 'viewer' : 'admin',
-      allowPending: leaving,
-    });
+    if (leaving) {
+      await requireMembership(tx, projectId, actor.user.id, { role: 'viewer', allowPending: true });
+    } else {
+      await requireProjectManager(tx, projectId, actor.user.id);
+    }
     const [target] = await tx
       .select({ member: schema.projectMembers, email: schema.users.email })
       .from(schema.projectMembers)
@@ -209,13 +228,10 @@ export async function removeMember(
       )
       .limit(1);
     if (!target) throw notFound('member not found');
-    if (target.member.role === 'owner') {
-      throw forbidden('the owner cannot be removed; delete the project instead', 'owner_required');
-    }
-    if (!leaving && !canManageRole(membership.role, target.member.role)) {
+    if (target.member.role === 'owner' && (await countOwners(tx, projectId)) <= 1) {
       throw forbidden(
-        `a project ${membership.role} cannot remove a ${target.member.role}`,
-        'insufficient_role',
+        'a project needs at least one owner; make someone else owner first, or delete the project',
+        'owner_required',
       );
     }
 
@@ -249,7 +265,7 @@ export async function revokeInvite(
   projectId: string,
   inviteId: string,
 ): Promise<string> {
-  await requireMembership(deps.db, projectId, actor.user.id, { role: 'admin' });
+  await requireProjectManager(deps.db, projectId, actor.user.id);
   const [removed] = await deps.db
     .delete(schema.invites)
     .where(and(eq(schema.invites.id, inviteId), eq(schema.invites.projectId, projectId)))
@@ -268,7 +284,7 @@ export async function listKeyRequests(db: Db | Tx, userId: string): Promise<KeyR
       and(
         eq(schema.projectMembers.userId, userId),
         eq(schema.projectMembers.status, 'active'),
-        inArray(schema.projectMembers.role, ['owner', 'admin']),
+        eq(schema.projectMembers.role, 'owner'),
       ),
     );
   if (mine.length === 0) return [];

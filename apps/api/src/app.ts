@@ -7,6 +7,7 @@ import { HttpError } from './lib/http';
 import { mcpRoutes } from './mcp/server';
 import { accountRoutes } from './routes/account';
 import { authRoutes } from './routes/auth';
+import { orgRoutes } from './routes/orgs';
 import { projectRoutes } from './routes/projects';
 import { secretRoutes } from './routes/secrets';
 
@@ -65,6 +66,7 @@ export function createApp(deps: Deps) {
   app.get('/health', (c) => c.json({ status: 'ok' }));
   app.route('/v1/auth', authRoutes(deps));
   app.route('/v1/account', accountRoutes(deps));
+  app.route('/v1/orgs', orgRoutes(deps));
   app.route('/v1/projects/:projectId/secrets', secretRoutes(deps));
   app.route('/v1', projectRoutes(deps));
   app.route('/mcp', mcpRoutes(deps));

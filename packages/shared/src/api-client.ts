@@ -1,5 +1,8 @@
 import type {
   ChangePasswordRequest,
+  CreateOrgRequest,
+  OrgMemberRequest,
+  OrgRole,
   CreateProjectRequest,
   CreateSecretRequest,
   CreateTokenRequest,
@@ -21,6 +24,9 @@ import type {
   AuthResponse,
   KeyRequest,
   MembersResponse,
+  Org,
+  OrgMembersResponse,
+  OrgShareResponse,
   PreloginResponse,
   Project,
   RecoverStartResponse,
@@ -99,6 +105,7 @@ export function createApiClient(options: ApiClientOptions) {
 
   const get = <T>(path: string) => request<T>('GET', path);
   const post = <T>(path: string, body?: unknown) => request<T>('POST', path, body ?? {});
+  const o = (orgId: string) => `/v1/orgs/${encodeURIComponent(orgId)}`;
   const p = (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}`;
 
   return {
@@ -135,8 +142,28 @@ export function createApiClient(options: ApiClientOptions) {
     admin: {
       invite: (email: string) => post<ShareResponse>('/v1/admin/invites', { email }),
     },
+    orgs: {
+      list: () => get<{ orgs: Org[] }>('/v1/orgs'),
+      get: (id: string) => get<Org>(o(id)),
+      create: (body: CreateOrgRequest) => post<Org>('/v1/orgs', body),
+      update: (id: string, body: CreateOrgRequest) => request<Org>('PATCH', o(id), body),
+      remove: (id: string) => request<void>('DELETE', o(id)),
+      audit: (id: string) => get<{ entries: AuditEntry[] }>(`${o(id)}/audit`),
+      members: (id: string) => get<OrgMembersResponse>(`${o(id)}/members`),
+      addMember: (id: string, body: OrgMemberRequest) =>
+        post<OrgShareResponse>(`${o(id)}/members`, body),
+      setMemberRole: (id: string, userId: string, role: OrgRole) =>
+        request<void>('PATCH', `${o(id)}/members/${userId}`, { role }),
+      removeMember: (id: string, userId: string) =>
+        request<void>('DELETE', `${o(id)}/members/${userId}`),
+      revokeInvite: (id: string, inviteId: string) =>
+        request<void>('DELETE', `${o(id)}/invites/${inviteId}`),
+    },
     projects: {
-      list: () => get<{ projects: Project[] }>('/v1/projects'),
+      list: (orgId?: string) =>
+        get<{ projects: Project[] }>(
+          `/v1/projects${orgId ? `?orgId=${encodeURIComponent(orgId)}` : ''}`,
+        ),
       get: (id: string) => get<Project>(p(id)),
       create: (body: CreateProjectRequest) => post<Project>('/v1/projects', body),
       update: (id: string, body: UpdateProjectRequest) => request<Project>('PATCH', p(id), body),

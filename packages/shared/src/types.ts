@@ -1,4 +1,4 @@
-import type { KdfParamsDto, Role } from './schemas';
+import type { KdfParamsDto, OrgRole, Role } from './schemas';
 
 export type SignupMode = 'first_user' | 'open' | 'invite_only';
 export type GrantChannel = 'web' | 'cli' | 'mcp';
@@ -54,13 +54,64 @@ export interface ApiTokenInfo {
   expiresAt: string | null;
 }
 
+export interface Org {
+  id: string;
+  name: string;
+  role: OrgRole;
+  projectCount: number;
+  memberCount: number;
+  createdAt: string;
+}
+
+export interface OrgMember {
+  userId: string;
+  email: string;
+  role: OrgRole;
+  /** Projects in this org the person is a member of. */
+  projectCount: number;
+  createdAt: string;
+}
+
+export interface OrgInvite {
+  id: string;
+  email: string;
+  role: OrgRole;
+  createdAt: string;
+}
+
+export interface OrgMembersResponse {
+  members: OrgMember[];
+  invites: OrgInvite[];
+}
+
+export interface OrgShareResponse {
+  outcome: 'added' | 'invited';
+  email: string;
+  role: OrgRole;
+  inviteUrl?: string;
+  emailed?: boolean;
+}
+
+/**
+ * `member`: the caller is a member of the project and (once keyed) can decrypt it.
+ * `org_owner`: the caller owns the organization but is not a project member; they
+ * can manage the project but hold no key, so `role` is null.
+ */
+export type ProjectAccess = 'member' | 'org_owner';
+
 export interface Project {
   id: string;
+  orgId: string;
+  orgName: string;
   name: string;
   description: string;
   keyVersion: number;
   needsRotation: boolean;
-  role: Role;
+  access: ProjectAccess;
+  /** The caller's project role, or null for an org owner who is not a member. */
+  role: Role | null;
+  /** The caller's role in the owning organization. */
+  orgRole: OrgRole | null;
   status: MemberStatus;
   /** Null until a member's client has handed this user the project key. */
   wrappedProjectKey: string | null;
@@ -145,6 +196,7 @@ export interface RotationMaterial {
 export interface AuditEntry {
   id: string;
   action: string;
+  projectName?: string | null;
   actorEmail: string | null;
   via: string;
   target: string | null;

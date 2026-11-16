@@ -5,6 +5,7 @@ import { join } from 'node:path';
 export interface Config {
   apiUrl?: string;
   email?: string;
+  org?: { id: string; name: string };
   project?: { id: string; name: string };
 }
 

@@ -4,6 +4,7 @@ import {
   createApiClient,
   Vault,
   type ApiClient,
+  type Org,
   type Project,
   type SecretMeta,
 } from '@crypwt/shared';
@@ -111,6 +112,32 @@ export async function openVault(): Promise<Vault> {
   return (await open(true)).vault!;
 }
 
+export async function findOrg(api: ApiClient, reference?: string): Promise<Org> {
+  const wanted = reference ?? process.env.CRYPWT_ORG;
+  const { orgs } = await api.orgs.list();
+  if (!wanted) {
+    const selected = readConfig().org;
+    if (selected) {
+      const org = orgs.find((o) => o.id === selected.id);
+      if (!org) throw new CliError(`organization "${selected.name}" is no longer available`);
+      return org;
+    }
+    if (orgs.length === 1) return orgs[0]!;
+    throw new CliError(
+      orgs.length === 0
+        ? 'you are not in any organization yet, run: crypwt org create <name>'
+        : 'no organization selected, run: crypwt org use <name>',
+    );
+  }
+  const needle = wanted.toLowerCase();
+  const matches = orgs.filter((o) => o.id === needle || o.name.toLowerCase() === needle);
+  if (matches.length === 0) throw new CliError(`no organization "${wanted}"`);
+  if (matches.length > 1) {
+    throw new CliError(`several organizations are named "${wanted}", use the id`);
+  }
+  return matches[0]!;
+}
+
 export async function findProject(api: ApiClient, reference?: string): Promise<Project> {
   const wanted = reference ?? process.env.CRYPWT_PROJECT;
   const { projects } = await api.projects.list();
@@ -122,7 +149,13 @@ export async function findProject(api: ApiClient, reference?: string): Promise<P
     return project;
   }
   const needle = wanted.toLowerCase();
-  const matches = projects.filter((p) => p.id === needle || p.name.toLowerCase() === needle);
+  let matches = projects.filter((p) => p.id === needle || p.name.toLowerCase() === needle);
+  // The same name may exist in several orgs; the selected org breaks the tie.
+  const currentOrg = readConfig().org?.id;
+  if (matches.length > 1 && currentOrg) {
+    const inOrg = matches.filter((p) => p.orgId === currentOrg);
+    if (inOrg.length > 0) matches = inOrg;
+  }
   if (matches.length === 0) throw new CliError(`no project "${wanted}"`);
   if (matches.length > 1) throw new CliError(`several projects are named "${wanted}", use the id`);
   return matches[0]!;
