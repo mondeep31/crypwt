@@ -1,0 +1,442 @@
+import { parseTotp, totp, totpSecondsRemaining } from '@crypwt/crypto';
+import {
+  formatDotenv,
+  isEnvKey,
+  parseDotenv,
+  SECRET_TYPES,
+  secretType,
+  type DecryptedSecret,
+  type Project,
+  type SecretPayload,
+  type Vault,
+} from '@crypwt/shared';
+import type { Command } from 'commander';
+import { spawn } from 'node:child_process';
+import { randomInt } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
+import {
+  ask,
+  askHidden,
+  CliError,
+  confirm,
+  info,
+  interactive,
+  out,
+  readStdin,
+  table,
+} from '../prompt';
+import { findProject, findSecret, openApi, openVault } from '../session';
+
+const collect = (value: string, previous: string[] = []) => [...previous, value];
+
+function splitPair(pair: string, flag: string): [string, string] {
+  const eq = pair.indexOf('=');
+  if (eq < 1) throw new CliError(`${flag} expects key=value`);
+  return [pair.slice(0, eq), pair.slice(eq + 1)];
+}
+
+const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#%^*-_=+';
+
+/** Uniform over the alphabet: `randomInt` rejects biased draws. */
+export function generatePassword(length = 32): string {
+  if (!Number.isInteger(length) || length < 12 || length > 256) {
+    throw new CliError('generated length must be between 12 and 256');
+  }
+  return Array.from({ length }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
+}
+
+function writePrivate(path: string, content: string): void {
+  writeFileSync(path, content, { mode: 0o600 });
+}
+
+/** Writes a value for capture: no trailing newline is added when piped. */
+function emit(value: string): void {
+  process.stdout.write(process.stdout.isTTY && !value.endsWith('\n') ? `${value}\n` : value);
+}
+
+async function upsert(
+  vault: Vault,
+  project: Project,
+  label: string,
+  type: string,
+  build: (existing?: DecryptedSecret) => SecretPayload,
+): Promise<'created' | 'updated'> {
+  const { secrets } = await vault.api.secrets.list(project.id);
+  const existing = secrets.find((s) => s.label === label);
+  if (!existing) {
+    await vault.createSecret(project, { label, type, payload: build() });
+    return 'created';
+  }
+  if (existing.type !== type) {
+    throw new CliError(`"${label}" already exists with type ${existing.type}`);
+  }
+  await vault.updateSecret(project, existing, {
+    payload: build(await vault.readSecret(project, existing.id)),
+  });
+  return 'updated';
+}
+
+interface SetOptions {
+  type?: string;
+  field?: string[];
+  file?: string[];
+  stdin?: string;
+  generate?: string[];
+  note?: string;
+}
+
+export function registerSecretCommands(program: Command): void {
+  const projectOf = () => program.opts<{ project?: string }>().project;
+  const secret = program.command('secret').description('secrets in the selected project');
+
+  secret
+    .command('types')
+    .description('list the built-in secret types and their fields')
+    .action(() => {
+      out(
+        table(
+          SECRET_TYPES.map((t) => [
+            t.id,
+            t.name,
+            t.freeform
+              ? 'any key=value'
+              : t.fields.map((f) => (f.required ? `${f.key}*` : f.key)).join(', '),
+          ]),
+          ['TYPE', 'NAME', 'FIELDS (* required)'],
+        ),
+      );
+    });
+
+  secret
+    .command('list')
+    .alias('ls')
+    .description('list labels and types')
+    .action(async () => {
+      const { api } = await openApi();
+      const project = await findProject(api, projectOf());
+      const { secrets } = await api.secrets.list(project.id);
+      out(
+        table(
+          secrets.map((s) => [s.label, s.type, `v${s.version}`, s.updatedAt.slice(0, 10)]),
+          ['LABEL', 'TYPE', 'VERSION', 'UPDATED'],
+        ),
+      );
+    });
+
+  secret
+    .command('set <label>')
+    .description('create a secret, or add a new version of an existing one')
+    .option('-t, --type <type>', 'secret type, see: crypwt secret types')
+    .option(
+      '-f, --field <key=value>',
+      'set a field (visible in shell history, prefer the prompt)',
+      collect,
+    )
+    .option('--file <key=path>', 'read a field from a file', collect)
+    .option('--stdin <key>', 'read a field from standard input')
+    .option('-g, --generate <key[:length]>', 'fill a field with a random password', collect)
+    .option('--note <text>', 'free text stored encrypted with the secret')
+    .action(async (label: string, opts: SetOptions) => {
+      const vault = await openVault();
+      const project = await findProject(vault.api, projectOf());
+      const { secrets } = await vault.api.secrets.list(project.id);
+      const existing = secrets.find((s) => s.label === label);
+      const type = opts.type ?? existing?.type ?? 'login';
+      if (existing && existing.type !== type) {
+        throw new CliError(`"${label}" already exists with type ${existing.type}`);
+      }
+      const definition = secretType(type);
+
+      const fields: Record<string, string> = {};
+      for (const pair of opts.field ?? []) {
+        const [key, value] = splitPair(pair, '--field');
+        fields[key] = value;
+      }
+      for (const pair of opts.file ?? []) {
+        const [key, path] = splitPair(pair, '--file');
+        fields[key] = readFileSync(path, 'utf8');
+      }
+      if (opts.stdin) fields[opts.stdin] = (await readStdin()).replace(/\r?\n$/, '');
+      for (const spec of opts.generate ?? []) {
+        const [key, length] = spec.split(':');
+        fields[key!] = generatePassword(length ? Number(length) : undefined);
+      }
+
+      const previous = existing ? await vault.readSecret(project, existing.id) : undefined;
+      const supplied = Object.keys(fields).length > 0;
+      if (!supplied && interactive()) {
+        // Nothing on the command line: walk through the fields of the type.
+        for (const field of definition.fields) {
+          const current = previous?.payload.fields[field.key];
+          const suffix =
+            current !== undefined ? ' (enter keeps current)' : field.required ? '' : ' (optional)';
+          const question = `${field.label}${suffix}: `;
+          const answer = field.sensitive ? await askHidden(question) : await ask(question);
+          if (answer) fields[field.key] = answer;
+        }
+      }
+      if (Object.keys(fields).length === 0 && !previous && opts.note === undefined) {
+        throw new CliError(
+          definition.freeform ? 'pass at least one --field key=value' : 'no field values given',
+        );
+      }
+
+      const payload: SecretPayload = {
+        fields: { ...previous?.payload.fields, ...fields },
+        notes: opts.note ?? previous?.payload.notes,
+      };
+      if (existing) await vault.updateSecret(project, existing, { payload });
+      else await vault.createSecret(project, { label, type, payload });
+      info(`${existing ? 'Updated' : 'Created'} "${label}" in "${project.name}".`);
+    });
+
+  secret
+    .command('get <label>')
+    .description('decrypt a secret')
+    .option('-f, --field <key>', 'print only this field')
+    .option('--version <n>', 'an earlier version', (v) => Number.parseInt(v, 10))
+    .option('--json', 'print all fields as JSON')
+    .action(async (label: string, opts: { field?: string; version?: number; json?: boolean }) => {
+      const vault = await openVault();
+      const project = await findProject(vault.api, projectOf());
+      const meta = await findSecret(vault.api, project, label);
+      const { payload } = await vault.readSecret(project, meta.id, opts.version);
+
+      if (opts.json) return emit(JSON.stringify(payload, null, 2));
+      const keys = Object.keys(payload.fields);
+      if (opts.field) {
+        const value = payload.fields[opts.field];
+        if (value === undefined)
+          throw new CliError(`"${label}" has no field "${opts.field}" (has: ${keys.join(', ')})`);
+        return emit(value);
+      }
+      if (keys.length === 1) return emit(payload.fields[keys[0]!]!);
+      out(
+        table(
+          keys.map((key) => [
+            key,
+            payload.fields[key]!.includes('\n')
+              ? '(multiple lines, use --field)'
+              : payload.fields[key]!,
+          ]),
+        ),
+      );
+      if (payload.notes) out(`\n${payload.notes}`);
+    });
+
+  secret
+    .command('rename <label> <new-label>')
+    .description('change a label')
+    .action(async (label: string, next: string) => {
+      const { api } = await openApi();
+      const project = await findProject(api, projectOf());
+      const meta = await findSecret(api, project, label);
+      await api.secrets.update(project.id, meta.id, { label: next });
+      info(`Renamed "${label}" to "${next}".`);
+    });
+
+  secret
+    .command('rm <label>')
+    .description('delete a secret and its history')
+    .option('-y, --yes', 'do not ask')
+    .action(async (label: string, opts: { yes?: boolean }) => {
+      const { api } = await openApi();
+      const project = await findProject(api, projectOf());
+      const meta = await findSecret(api, project, label);
+      if (!opts.yes && !(await confirm(`Delete "${label}" from "${project.name}"?`)))
+        throw new CliError('not deleted');
+      await api.secrets.remove(project.id, meta.id);
+      info(`Deleted "${label}".`);
+    });
+
+  secret
+    .command('history <label>')
+    .description('versions of a secret')
+    .action(async (label: string) => {
+      const { api } = await openApi();
+      const project = await findProject(api, projectOf());
+      const meta = await findSecret(api, project, label);
+      const { versions } = await api.secrets.versions(project.id, meta.id);
+      out(
+        table(
+          versions.map((v) => [
+            `v${v.version}`,
+            v.createdAt.replace('T', ' ').slice(0, 19),
+            v.createdByEmail ?? '-',
+          ]),
+          ['VERSION', 'CREATED (UTC)', 'BY'],
+        ),
+      );
+    });
+
+  secret
+    .command('generate [length]')
+    .description('print a random password without storing it')
+    .action((length?: string) => emit(generatePassword(length ? Number(length) : undefined)));
+
+  // --- environment files ----------------------------------------------------
+
+  const env = program.command('env').description('environment variable sets');
+
+  env
+    .command('push <file>')
+    .description('encrypt a .env file into the project ("-" reads standard input)')
+    .option('-l, --label <label>', 'label to store it under', 'env')
+    .option('--merge', 'keep variables that are not in the file')
+    .action(async (file: string, opts: { label: string; merge?: boolean }) => {
+      const values = parseDotenv(file === '-' ? await readStdin() : readFileSync(file, 'utf8'));
+      if (Object.keys(values).length === 0) throw new CliError('the file defines no variables');
+      const vault = await openVault();
+      const project = await findProject(vault.api, projectOf());
+      const result = await upsert(vault, project, opts.label, 'env', (existing) => ({
+        fields: opts.merge ? { ...existing?.payload.fields, ...values } : values,
+        notes: existing?.payload.notes,
+      }));
+      info(
+        `${result === 'created' ? 'Created' : 'Updated'} "${opts.label}" with ${Object.keys(values).length} variable(s).`,
+      );
+    });
+
+  env
+    .command('pull')
+    .description('decrypt an environment set as .env text')
+    .option('-l, --label <label>', 'label to read', 'env')
+    .option('-o, --output <file>', 'write to a file readable only by you')
+    .action(async (opts: { label: string; output?: string }) => {
+      const vault = await openVault();
+      const project = await findProject(vault.api, projectOf());
+      const meta = await findSecret(vault.api, project, opts.label);
+      const text = formatDotenv((await vault.readSecret(project, meta.id)).payload.fields);
+      if (opts.output) {
+        writePrivate(opts.output, text);
+        info(`Wrote ${opts.output}.`);
+      } else {
+        emit(text);
+      }
+    });
+
+  program
+    .command('run')
+    .description('run a command with the project environment injected: crypwt run -- npm start')
+    .option('-l, --label <label>', 'environment set to inject (default: every env secret)', collect)
+    .argument('<command...>')
+    .action(async (command: string[], opts: { label?: string[] }) => {
+      const vault = await openVault();
+      const project = await findProject(vault.api, projectOf());
+      const all = await vault.readAll(project, 'env');
+      const chosen = opts.label
+        ? opts.label.map((label) => {
+            const found = all.find((s) => s.label === label);
+            if (!found) throw new CliError(`no env secret "${label}" in "${project.name}"`);
+            return found;
+          })
+        : all;
+      if (chosen.length === 0) throw new CliError(`"${project.name}" has no env secrets`);
+
+      const injected: Record<string, string> = {};
+      for (const set of chosen) {
+        for (const [key, value] of Object.entries(set.payload.fields)) {
+          if (isEnvKey(key)) injected[key] = value;
+        }
+      }
+      // Values reach the child through its environment only: never argv, never disk.
+      const child = spawn(command[0]!, command.slice(1), {
+        stdio: 'inherit',
+        env: { ...process.env, ...injected },
+      });
+      for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+        process.on(signal, () => child.kill(signal));
+      }
+      child.on('error', (error) => {
+        info(`could not start ${command[0]}: ${error.message}`);
+        process.exit(127);
+      });
+      child.on('exit', (code, signal) => process.exit(code ?? (signal ? 128 : 1)));
+    });
+
+  // --- ssh keys ---------------------------------------------------------------
+
+  const ssh = program.command('ssh').description('SSH keys');
+
+  ssh
+    .command('add <label> <private-key-file>')
+    .description('store an SSH key pair')
+    .option('--public <file>', 'public key file (default: <private-key-file>.pub when present)')
+    .option('--passphrase', 'also store the passphrase (asked on the terminal)')
+    .action(
+      async (label: string, file: string, opts: { public?: string; passphrase?: boolean }) => {
+        const privateKey = readFileSync(file, 'utf8');
+        if (!/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(privateKey)) {
+          throw new CliError(`${file} does not look like a private key`);
+        }
+        const fields: Record<string, string> = { private_key: privateKey };
+        try {
+          fields.public_key = readFileSync(opts.public ?? `${file}.pub`, 'utf8').trim();
+        } catch (error) {
+          if (opts.public) throw error;
+        }
+        if (opts.passphrase) fields.passphrase = await askHidden('Key passphrase: ');
+        const vault = await openVault();
+        const project = await findProject(vault.api, projectOf());
+        const result = await upsert(vault, project, label, 'ssh_key', () => ({ fields }));
+        info(`${result === 'created' ? 'Stored' : 'Updated'} SSH key "${label}".`);
+      },
+    );
+
+  ssh
+    .command('get <label>')
+    .description('decrypt an SSH key')
+    .option('-o, --output <file>', 'write the private key to a file readable only by you')
+    .option('--public', 'print the public key instead')
+    .action(async (label: string, opts: { output?: string; public?: boolean }) => {
+      const vault = await openVault();
+      const project = await findProject(vault.api, projectOf());
+      const meta = await findSecret(vault.api, project, label);
+      const { fields } = (await vault.readSecret(project, meta.id)).payload;
+      if (opts.public) {
+        if (!fields.public_key) throw new CliError(`"${label}" has no public key stored`);
+        return emit(`${fields.public_key}\n`);
+      }
+      if (!fields.private_key) throw new CliError(`"${label}" is not an SSH key`);
+      if (opts.output) {
+        writePrivate(opts.output, fields.private_key);
+        if (fields.public_key) writeFileSync(`${opts.output}.pub`, `${fields.public_key}\n`);
+        info(`Wrote ${opts.output}.`);
+      } else {
+        emit(fields.private_key);
+      }
+    });
+
+  // --- one-time codes ---------------------------------------------------------
+
+  const mfaCodes = program.command('totp').description('MFA codes stored in the project');
+
+  mfaCodes
+    .command('add <label> [seed]')
+    .description('store an authenticator seed or otpauth:// URI (asked on the terminal if omitted)')
+    .action(async (label: string, seed?: string) => {
+      const value = seed ?? (await askHidden('Secret or otpauth URI: '));
+      parseTotp(value);
+      const vault = await openVault();
+      const project = await findProject(vault.api, projectOf());
+      const result = await upsert(vault, project, label, 'totp', () => ({
+        fields: { seed: value.trim() },
+      }));
+      info(`${result === 'created' ? 'Stored' : 'Updated'} MFA seed "${label}".`);
+    });
+
+  mfaCodes
+    .command('code <label>')
+    .alias('get')
+    .description('print the current code')
+    .action(async (label: string) => {
+      const vault = await openVault();
+      const project = await findProject(vault.api, projectOf());
+      const meta = await findSecret(vault.api, project, label);
+      const { fields } = (await vault.readSecret(project, meta.id)).payload;
+      if (!fields.seed) throw new CliError(`"${label}" is not an MFA seed`);
+      const config = parseTotp(fields.seed);
+      emit(totp(config));
+      info(`valid for ${totpSecondsRemaining(config.period)}s`);
+    });
+}
