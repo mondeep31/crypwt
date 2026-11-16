@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@crypwt/crypto": "*"
+    "@crypwt/crypto": "*",
+    "zod": "^4.6.7"
   }
 }
