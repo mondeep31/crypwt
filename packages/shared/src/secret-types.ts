@@ -1,3 +1,9 @@
+import {
+  inspectPrivateKey,
+  inspectPublicKey,
+  normalizePrivateKey,
+  type SshKeyInfo,
+} from '@crypwt/crypto';
 import { z } from 'zod';
 
 export interface FieldDef {
@@ -14,6 +20,10 @@ export interface SecretTypeDef {
   fields: FieldDef[];
   /** Accepts arbitrary extra fields beyond the listed ones. */
   freeform: boolean;
+  /** Canonicalises field values before they are validated and encrypted. */
+  normalize?: (fields: Record<string, string>) => Record<string, string>;
+  /** Type-specific checks. Returns a problem to show the user, or null. */
+  validate?: (fields: Record<string, string>) => string | null;
 }
 
 export const SECRET_TYPES: readonly SecretTypeDef[] = [
@@ -43,6 +53,28 @@ export const SECRET_TYPES: readonly SecretTypeDef[] = [
       { key: 'public_key', label: 'Public key', sensitive: false, multiline: true },
       { key: 'passphrase', label: 'Passphrase', sensitive: true },
     ],
+    normalize: (fields) => ({
+      ...fields,
+      ...(fields.private_key ? { private_key: normalizePrivateKey(fields.private_key) } : {}),
+      ...(fields.public_key ? { public_key: fields.public_key.trim() } : {}),
+    }),
+    validate: (fields) => {
+      if (fields.private_key) {
+        try {
+          inspectPrivateKey(fields.private_key);
+        } catch (error) {
+          return `Private key: ${(error as Error).message}`;
+        }
+      }
+      if (fields.public_key) {
+        try {
+          inspectPublicKey(fields.public_key);
+        } catch (error) {
+          return `Public key: ${(error as Error).message}`;
+        }
+      }
+      return null;
+    },
   },
   {
     id: 'totp',
@@ -84,6 +116,12 @@ export const secretPayloadSchema = z.object({
 });
 export type SecretPayload = z.infer<typeof secretPayloadSchema>;
 
+/** Applies the type's canonical form (e.g. key line endings). Call before validating or saving. */
+export function normalizePayload(typeId: string, payload: SecretPayload): SecretPayload {
+  const type = secretType(typeId);
+  return type.normalize ? { ...payload, fields: type.normalize(payload.fields) } : payload;
+}
+
 export function validatePayload(typeId: string, payload: SecretPayload): string | null {
   const type = secretType(typeId);
   for (const field of type.fields) {
@@ -95,7 +133,35 @@ export function validatePayload(typeId: string, payload: SecretPayload): string 
     if (extra) return `unknown field "${extra}" for type ${type.id}`;
   }
   if (Object.keys(payload.fields).length === 0) return 'at least one field is required';
-  return null;
+  return type.validate?.(payload.fields) ?? null;
+}
+
+export interface SshKeySummary extends SshKeyInfo {
+  /** Advice that does not block saving, e.g. an encrypted key with no passphrase stored. */
+  warning: string | null;
+}
+
+/** Algorithm and fingerprint of a stored SSH key, for display. Null if it cannot be read. */
+export function sshKeySummary(fields: Record<string, string>): SshKeySummary | null {
+  if (!fields.private_key) return null;
+  try {
+    const info = inspectPrivateKey(fields.private_key);
+    let fingerprint = info.fingerprint;
+    if (!fingerprint && fields.public_key) {
+      try {
+        fingerprint = inspectPublicKey(fields.public_key).fingerprint;
+      } catch {
+        // Shown without a fingerprint; validation reports the bad public key on save.
+      }
+    }
+    const warning =
+      info.encrypted && !fields.passphrase
+        ? 'This key is passphrase-protected but no passphrase is stored.'
+        : null;
+    return { ...info, fingerprint, warning };
+  } catch {
+    return null;
+  }
 }
 
 export function isSensitive(typeId: string, fieldKey: string): boolean {

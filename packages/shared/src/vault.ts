@@ -11,7 +11,12 @@ import {
 } from '@crypwt/crypto';
 import type { ApiClient } from './api-client';
 import { roleAtLeast } from './schemas';
-import { secretPayloadSchema, validatePayload, type SecretPayload } from './secret-types';
+import {
+  normalizePayload,
+  secretPayloadSchema,
+  validatePayload,
+  type SecretPayload,
+} from './secret-types';
 import type { Account, KeyRequest, Project, SecretMeta, SecretWithValue } from './types';
 
 export class PendingKeyError extends Error {
@@ -128,7 +133,7 @@ export class Vault {
     project: Project,
     input: { label: string; type: string; payload: SecretPayload },
   ): Promise<SecretMeta> {
-    assertValid(input.type, input.payload);
+    const payload = prepare(input.type, input.payload);
     const id = crypto.randomUUID();
     return this.api.secrets.create(project.id, {
       id,
@@ -138,7 +143,7 @@ export class Vault {
       ciphertext: encryptSecret(
         this.projectKey(project),
         { projectId: project.id, secretId: id, version: 1 },
-        input.payload,
+        payload,
       ),
     });
   }
@@ -150,7 +155,7 @@ export class Vault {
   ): Promise<SecretMeta> {
     let value;
     if (changes.payload) {
-      assertValid(secret.type, changes.payload);
+      const payload = prepare(secret.type, changes.payload);
       const version = secret.version + 1;
       value = {
         version,
@@ -158,7 +163,7 @@ export class Vault {
         ciphertext: encryptSecret(
           this.projectKey(project),
           { projectId: project.id, secretId: secret.id, version },
-          changes.payload,
+          payload,
         ),
       };
     }
@@ -241,7 +246,9 @@ export class Vault {
   }
 }
 
-function assertValid(type: string, payload: SecretPayload): void {
-  const problem = validatePayload(type, secretPayloadSchema.parse(payload));
+function prepare(type: string, input: SecretPayload): SecretPayload {
+  const payload = normalizePayload(type, secretPayloadSchema.parse(input));
+  const problem = validatePayload(type, payload);
   if (problem) throw new Error(problem);
+  return payload;
 }

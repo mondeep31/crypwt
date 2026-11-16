@@ -1,6 +1,13 @@
-import { parseTotp, totp, totpSecondsRemaining } from '@crypwt/crypto';
+import {
+  inspectPrivateKey,
+  parseTotp,
+  SshKeyError,
+  totp,
+  totpSecondsRemaining,
+} from '@crypwt/crypto';
 import {
   formatDotenv,
+  sshKeySummary,
   isEnvKey,
   parseDotenv,
   SECRET_TYPES,
@@ -366,20 +373,32 @@ export function registerSecretCommands(program: Command): void {
     .action(
       async (label: string, file: string, opts: { public?: string; passphrase?: boolean }) => {
         const privateKey = readFileSync(file, 'utf8');
-        if (!/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(privateKey)) {
-          throw new CliError(`${file} does not look like a private key`);
+        let key;
+        try {
+          key = inspectPrivateKey(privateKey);
+        } catch (error) {
+          if (error instanceof SshKeyError) throw new CliError(`${file}: ${error.message}`);
+          throw error;
         }
         const fields: Record<string, string> = { private_key: privateKey };
         try {
           fields.public_key = readFileSync(opts.public ?? `${file}.pub`, 'utf8').trim();
         } catch (error) {
           if (opts.public) throw error;
+          // No .pub next to it: store the public half read from the private key, if available.
+          if (key.publicKey) fields.public_key = key.publicKey;
         }
         if (opts.passphrase) fields.passphrase = await askHidden('Key passphrase: ');
+        else if (key.encrypted) {
+          info('This key is passphrase-protected; add --passphrase to store the passphrase too.');
+        }
         const vault = await openVault();
         const project = await findProject(vault.api, projectOf());
         const result = await upsert(vault, project, label, 'ssh_key', () => ({ fields }));
-        info(`${result === 'created' ? 'Stored' : 'Updated'} SSH key "${label}".`);
+        info(
+          `${result === 'created' ? 'Stored' : 'Updated'} SSH key "${label}" ` +
+            `(${key.label}${key.fingerprint ? `, ${key.fingerprint}` : ''}).`,
+        );
       },
     );
 
@@ -398,6 +417,10 @@ export function registerSecretCommands(program: Command): void {
         return emit(`${fields.public_key}\n`);
       }
       if (!fields.private_key) throw new CliError(`"${label}" is not an SSH key`);
+      const summary = sshKeySummary(fields);
+      if (summary) {
+        info(`${summary.label}${summary.fingerprint ? ` ${summary.fingerprint}` : ''}`);
+      }
       if (opts.output) {
         writePrivate(opts.output, fields.private_key);
         if (fields.public_key) writeFileSync(`${opts.output}.pub`, `${fields.public_key}\n`);
