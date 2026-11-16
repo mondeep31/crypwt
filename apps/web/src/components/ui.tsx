@@ -9,6 +9,7 @@ import {
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from 'react';
+import { ChevronDownIcon } from './icons';
 
 export const cx = (...parts: (string | false | null | undefined)[]) =>
   parts.filter(Boolean).join(' ');
@@ -63,11 +64,34 @@ export function Textarea({ className, ...props }: TextareaHTMLAttributes<HTMLTex
   );
 }
 
-export function Select({ className, children, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
+export function Select({
+  className,
+  children,
+  style,
+  ...props
+}: SelectHTMLAttributes<HTMLSelectElement>) {
+  // Defaults live here, not on the <select>, so a caller's h-* / w-* actually wins.
+  const sized = cx(
+    'relative block',
+    className?.match(/\bh-/) ? false : 'h-9',
+    className?.match(/\bw-/) ? false : 'w-full',
+    className,
+  );
   return (
-    <select {...props} className={cx(FIELD, 'h-9 appearance-none', className)}>
-      {children}
-    </select>
+    <span className={sized}>
+      <select
+        {...props}
+        style={{ ...style, paddingRight: '2rem' }}
+        className="h-full w-full cursor-pointer appearance-none rounded-md border border-line-strong bg-bg pl-3 font-medium text-fg transition-colors hover:border-faint focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+      >
+        {children}
+      </select>
+      <ChevronDownIcon
+        width={14}
+        height={14}
+        className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-muted"
+      />
+    </span>
   );
 }
 
@@ -262,31 +286,32 @@ export function Tabs<T extends string>({
   onChange: (tab: T) => void;
 }) {
   return (
-    <div
-      role="tablist"
-      className="-mx-1 flex gap-1 overflow-x-auto border-b border-line px-1 text-[13px] font-semibold"
-    >
-      {tabs.map((tab) => (
-        <button
-          key={tab.id}
-          role="tab"
-          aria-selected={value === tab.id}
-          onClick={() => onChange(tab.id)}
-          className={cx(
-            '-mb-px flex items-center gap-2 whitespace-nowrap border-b-2 px-2 pb-2.5 pt-1 transition-colors',
-            value === tab.id
-              ? 'border-accent text-fg'
-              : 'border-transparent text-muted hover:text-fg',
-          )}
-        >
-          {tab.label}
-          {tab.count !== undefined && (
-            <span className="rounded bg-raised px-1.5 text-[11px] font-medium text-muted">
-              {tab.count}
-            </span>
-          )}
-        </button>
-      ))}
+    // Horizontal scroll only. overflow-x: auto also forces overflow-y to auto,
+    // and the active underline hangs 1px past the row, which painted a scrollbar.
+    <div className="-mx-1 overflow-x-auto overflow-y-hidden px-1">
+      <div role="tablist" className="flex gap-1 border-b border-line text-[13px] font-semibold">
+        {tabs.map((tab) => (
+          <button
+            key={tab.id}
+            role="tab"
+            aria-selected={value === tab.id}
+            onClick={() => onChange(tab.id)}
+            className={cx(
+              '-mb-px flex items-center gap-2 whitespace-nowrap border-b-2 px-2 pb-2.5 pt-1 transition-colors',
+              value === tab.id
+                ? 'border-accent text-fg'
+                : 'border-transparent text-muted hover:text-fg',
+            )}
+          >
+            {tab.label}
+            {tab.count !== undefined && (
+              <span className="rounded bg-raised px-1.5 text-[11px] font-medium text-muted">
+                {tab.count}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

@@ -150,7 +150,7 @@ export function MembersTab({ project, onChanged }: { project: Project; onChanged
               >
                 {ASSIGNABLE_ROLES.map((candidate) => (
                   <option key={candidate} value={candidate}>
-                    {candidate}
+                    {candidate[0]!.toUpperCase() + candidate.slice(1)}
                   </option>
                 ))}
               </Select>
@@ -217,12 +217,14 @@ export function MembersTab({ project, onChanged }: { project: Project; onChanged
                     >
                       {ASSIGNABLE_ROLES.map((candidate) => (
                         <option key={candidate} value={candidate}>
-                          {candidate}
+                          {candidate[0]!.toUpperCase() + candidate.slice(1)}
                         </option>
                       ))}
                     </Select>
                   ) : (
-                    <span className="w-16 text-right">{member.role}</span>
+                    <Badge tone={member.role === 'owner' ? 'accent' : 'neutral'}>
+                      {member.role[0]!.toUpperCase() + member.role.slice(1)}
+                    </Badge>
                   )}
                   {(self || canManage) && (
                     <Button
@@ -250,7 +252,7 @@ export function MembersTab({ project, onChanged }: { project: Project; onChanged
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-3 text-[13px] text-muted">
-                {invite.role}
+                <Badge>{invite.role[0]!.toUpperCase() + invite.role.slice(1)}</Badge>
                 {canManage && (
                   <Button
                     variant="ghost"

@@ -126,7 +126,7 @@ export default function OrgMembersPage() {
               >
                 {ORG_ROLES.map((candidate) => (
                   <option key={candidate} value={candidate}>
-                    {candidate}
+                    {candidate[0]!.toUpperCase() + candidate.slice(1)}
                   </option>
                 ))}
               </Select>
@@ -189,13 +189,13 @@ export default function OrgMembersPage() {
                     >
                       {ORG_ROLES.map((candidate) => (
                         <option key={candidate} value={candidate}>
-                          {candidate}
+                          {candidate[0]!.toUpperCase() + candidate.slice(1)}
                         </option>
                       ))}
                     </Select>
                   ) : (
                     <Badge tone={member.role === 'owner' ? 'accent' : 'neutral'}>
-                      {member.role}
+                      {member.role[0]!.toUpperCase() + member.role.slice(1)}
                     </Badge>
                   )}
                   {(self || isOwner) && (
@@ -219,7 +219,7 @@ export default function OrgMembersPage() {
                 <Badge>invited</Badge>
               </p>
               <div className="flex shrink-0 items-center gap-3 text-[13px] text-muted">
-                {invite.role}
+                <Badge>{invite.role[0]!.toUpperCase() + invite.role.slice(1)}</Badge>
                 {isOwner && (
                   <Button
                     variant="ghost"
