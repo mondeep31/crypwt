@@ -1,0 +1,190 @@
+import type {
+  ChangePasswordRequest,
+  CreateProjectRequest,
+  CreateSecretRequest,
+  CreateTokenRequest,
+  LoginRequest,
+  RecoverCompleteRequest,
+  RegisterRequest,
+  RotateProjectRequest,
+  RotateRecoveryKeyRequest,
+  ShareRequest,
+  UpdateProjectRequest,
+  UpdateSecretRequest,
+  AssignableRole,
+} from './schemas';
+import type {
+  Account,
+  ApiErrorBody,
+  ApiTokenInfo,
+  AuditEntry,
+  AuthResponse,
+  KeyRequest,
+  MembersResponse,
+  PreloginResponse,
+  Project,
+  RecoverStartResponse,
+  RotationMaterial,
+  SecretMeta,
+  SecretVersionMeta,
+  SecretWithValue,
+  SessionInfo,
+  ShareResponse,
+  SignupMode,
+} from './types';
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+export interface ApiClientOptions {
+  /** e.g. `https://vault.example.com` for the CLI, `/api` for the dashboard. */
+  baseUrl: string;
+  /** Bearer token for CLI sessions. Omit in the browser, which uses the session cookie. */
+  token?: () => string | undefined;
+  fetch?: typeof fetch;
+  userAgent?: string;
+}
+
+export type ApiClient = ReturnType<typeof createApiClient>;
+
+export function createApiClient(options: ApiClientOptions) {
+  const doFetch = options.fetch ?? globalThis.fetch.bind(globalThis);
+  const base = options.baseUrl.replace(/\/+$/, '');
+
+  async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const headers: Record<string, string> = { accept: 'application/json' };
+    if (body !== undefined) headers['content-type'] = 'application/json';
+    const token = options.token?.();
+    if (token) headers.authorization = `Bearer ${token}`;
+    if (options.userAgent) headers['user-agent'] = options.userAgent;
+
+    let response: Response;
+    try {
+      response = await doFetch(`${base}${path}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+    } catch {
+      throw new ApiError(0, 'network_error', 'could not reach the server');
+    }
+    if (response.status === 204) return undefined as T;
+    const text = await response.text();
+    let parsed: unknown;
+    try {
+      parsed = text ? JSON.parse(text) : undefined;
+    } catch {
+      parsed = undefined;
+    }
+    if (!response.ok) {
+      const error = (parsed as ApiErrorBody | undefined)?.error;
+      throw new ApiError(
+        response.status,
+        error?.code ?? 'http_error',
+        error?.message ?? `request failed with status ${response.status}`,
+      );
+    }
+    return parsed as T;
+  }
+
+  const get = <T>(path: string) => request<T>('GET', path);
+  const post = <T>(path: string, body?: unknown) => request<T>('POST', path, body ?? {});
+  const p = (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}`;
+
+  return {
+    auth: {
+      signupMode: () => get<{ mode: SignupMode }>('/v1/auth/signup-mode'),
+      prelogin: (email: string) => post<PreloginResponse>('/v1/auth/prelogin', { email }),
+      register: (body: RegisterRequest) => post<AuthResponse>('/v1/auth/register', body),
+      login: (body: LoginRequest) => post<AuthResponse>('/v1/auth/login', body),
+      logout: () => post<void>('/v1/auth/logout'),
+      recoverStart: (email: string, recoveryAuthKey: string) =>
+        post<RecoverStartResponse>('/v1/auth/recover/start', { email, recoveryAuthKey }),
+      recoverComplete: (body: RecoverCompleteRequest) =>
+        post<void>('/v1/auth/recover/complete', body),
+    },
+    account: {
+      get: () => get<Account>('/v1/account'),
+      update: (body: { confirmAgentShares: boolean }) =>
+        request<Account>('PATCH', '/v1/account', body),
+      changePassword: (body: ChangePasswordRequest) => post<void>('/v1/account/password', body),
+      rotateRecoveryKey: (body: RotateRecoveryKeyRequest) =>
+        post<void>('/v1/account/recovery-key', body),
+      sessions: () => get<{ sessions: SessionInfo[] }>('/v1/account/sessions'),
+      revokeSession: (id: string) => request<void>('DELETE', `/v1/account/sessions/${id}`),
+      totpSetup: () => post<{ secret: string; uri: string }>('/v1/account/totp/setup'),
+      totpEnable: (code: string) =>
+        post<{ recoveryCodes: string[] }>('/v1/account/totp/enable', { code }),
+      totpDisable: (authKey: string, code: string) =>
+        post<void>('/v1/account/totp/disable', { authKey, code }),
+      tokens: () => get<{ tokens: ApiTokenInfo[] }>('/v1/account/tokens'),
+      createToken: (body: CreateTokenRequest) =>
+        post<{ token: string; info: ApiTokenInfo }>('/v1/account/tokens', body),
+      revokeToken: (id: string) => request<void>('DELETE', `/v1/account/tokens/${id}`),
+    },
+    admin: {
+      invite: (email: string) => post<ShareResponse>('/v1/admin/invites', { email }),
+    },
+    projects: {
+      list: () => get<{ projects: Project[] }>('/v1/projects'),
+      get: (id: string) => get<Project>(p(id)),
+      create: (body: CreateProjectRequest) => post<Project>('/v1/projects', body),
+      update: (id: string, body: UpdateProjectRequest) => request<Project>('PATCH', p(id), body),
+      remove: (id: string) => request<void>('DELETE', p(id)),
+      audit: (id: string) => get<{ entries: AuditEntry[] }>(`${p(id)}/audit`),
+      rotationMaterial: (id: string) => get<RotationMaterial>(`${p(id)}/rotation`),
+      rotate: (id: string, body: RotateProjectRequest) => post<Project>(`${p(id)}/rotation`, body),
+    },
+    members: {
+      list: (projectId: string) => get<MembersResponse>(`${p(projectId)}/members`),
+      share: (projectId: string, body: ShareRequest) =>
+        post<ShareResponse>(`${p(projectId)}/members`, body),
+      setRole: (projectId: string, userId: string, role: AssignableRole) =>
+        request<void>('PATCH', `${p(projectId)}/members/${userId}`, { role }),
+      remove: (projectId: string, userId: string) =>
+        request<void>('DELETE', `${p(projectId)}/members/${userId}`),
+      revokeInvite: (projectId: string, inviteId: string) =>
+        request<void>('DELETE', `${p(projectId)}/invites/${inviteId}`),
+      fulfilKey: (
+        projectId: string,
+        userId: string,
+        wrappedProjectKey: string,
+        keyVersion: number,
+      ) =>
+        request<void>('PUT', `${p(projectId)}/members/${userId}/key`, {
+          wrappedProjectKey,
+          keyVersion,
+        }),
+      keyRequests: () => get<{ requests: KeyRequest[] }>('/v1/key-requests'),
+    },
+    secrets: {
+      list: (projectId: string) => get<{ secrets: SecretMeta[] }>(`${p(projectId)}/secrets`),
+      listWithValues: (projectId: string, type?: string) =>
+        get<{ secrets: SecretWithValue[] }>(
+          `${p(projectId)}/secrets?values=1${type ? `&type=${encodeURIComponent(type)}` : ''}`,
+        ),
+      get: (projectId: string, secretId: string, version?: number) =>
+        get<SecretWithValue>(
+          `${p(projectId)}/secrets/${secretId}${version ? `?version=${version}` : ''}`,
+        ),
+      create: (projectId: string, body: CreateSecretRequest) =>
+        post<SecretMeta>(`${p(projectId)}/secrets`, body),
+      update: (projectId: string, secretId: string, body: UpdateSecretRequest) =>
+        request<SecretMeta>('PATCH', `${p(projectId)}/secrets/${secretId}`, body),
+      remove: (projectId: string, secretId: string) =>
+        request<void>('DELETE', `${p(projectId)}/secrets/${secretId}`),
+      versions: (projectId: string, secretId: string) =>
+        get<{ versions: SecretVersionMeta[] }>(`${p(projectId)}/secrets/${secretId}/versions`),
+    },
+  };
+}

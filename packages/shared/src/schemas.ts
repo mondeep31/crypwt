@@ -1,0 +1,178 @@
+import { z } from 'zod';
+
+const BASE64URL = /^[A-Za-z0-9_-]+$/;
+const ENVELOPE = /^v1\.[A-Za-z0-9_-]+$/;
+
+/** 1 MiB of ciphertext is far beyond any password, key file or .env. */
+export const MAX_CIPHERTEXT_LENGTH = 1_400_000;
+
+export const emailSchema = z.string().trim().toLowerCase().max(254).pipe(z.email());
+export const idSchema = z.uuid();
+export const key32Schema = z.string().regex(BASE64URL).length(43);
+export const saltSchema = z.string().regex(BASE64URL).min(22).max(64);
+export const wrappedKeySchema = z.string().regex(ENVELOPE).max(512);
+export const ciphertextSchema = z.string().regex(ENVELOPE).max(MAX_CIPHERTEXT_LENGTH);
+export const totpCodeSchema = z.string().regex(/^\d{6}$/);
+
+export const kdfParamsSchema = z.object({
+  algorithm: z.literal('argon2id'),
+  memoryKiB: z
+    .number()
+    .int()
+    .min(19 * 1024)
+    .max(1024 * 1024),
+  iterations: z.number().int().min(2).max(20),
+  parallelism: z.number().int().min(1).max(8),
+});
+
+export const ROLES = ['owner', 'admin', 'editor', 'viewer'] as const;
+export const roleSchema = z.enum(ROLES);
+export type Role = z.infer<typeof roleSchema>;
+
+export const ASSIGNABLE_ROLES = ['admin', 'editor', 'viewer'] as const;
+export const assignableRoleSchema = z.enum(ASSIGNABLE_ROLES);
+export type AssignableRole = z.infer<typeof assignableRoleSchema>;
+
+const ROLE_RANK: Record<Role, number> = { viewer: 0, editor: 1, admin: 2, owner: 3 };
+export function roleAtLeast(role: Role, minimum: Role): boolean {
+  return ROLE_RANK[role] >= ROLE_RANK[minimum];
+}
+/** Owners manage everyone; admins manage only editors and viewers. */
+export function canManageRole(actor: Role, target: Role): boolean {
+  return actor === 'owner'
+    ? target !== 'owner'
+    : actor === 'admin' && ROLE_RANK[target] < ROLE_RANK.admin;
+}
+
+const nameSchema = z.string().trim().min(1).max(80);
+export const labelSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(120)
+  .regex(/^[^\p{Cc}]+$/u, 'control characters are not allowed');
+export const secretTypeSchema = z
+  .string()
+  .min(1)
+  .max(40)
+  .regex(/^[a-z][a-z0-9_]*$/);
+
+const passwordEnrollment = {
+  authKey: key32Schema,
+  kdfSalt: saltSchema,
+  kdfParams: kdfParamsSchema,
+  wrappedAccountKey: wrappedKeySchema,
+};
+const recoveryEnrollment = {
+  recoveryAuthKey: key32Schema,
+  recoveryWrappedAccountKey: wrappedKeySchema,
+};
+
+export const preloginRequest = z.object({ email: emailSchema });
+export const registerRequest = z.object({
+  email: emailSchema,
+  ...passwordEnrollment,
+  ...recoveryEnrollment,
+  publicKey: key32Schema,
+  wrappedPrivateKey: wrappedKeySchema,
+  inviteToken: z.string().max(128).optional(),
+  client: z.enum(['web', 'cli']).default('web'),
+});
+export const loginRequest = z.object({
+  email: emailSchema,
+  authKey: key32Schema,
+  totpCode: z.string().trim().max(32).optional(),
+  client: z.enum(['web', 'cli']).default('web'),
+});
+export const changePasswordRequest = z.object({
+  currentAuthKey: key32Schema,
+  ...passwordEnrollment,
+});
+export const recoverStartRequest = z.object({ email: emailSchema, recoveryAuthKey: key32Schema });
+export const recoverCompleteRequest = z.object({
+  recoveryToken: z.string().min(20).max(128),
+  ...passwordEnrollment,
+  ...recoveryEnrollment,
+});
+export const rotateRecoveryKeyRequest = z.object({ authKey: key32Schema, ...recoveryEnrollment });
+export const updateAccountRequest = z.object({ confirmAgentShares: z.boolean() });
+export const totpEnableRequest = z.object({ code: totpCodeSchema });
+export const totpDisableRequest = z.object({
+  authKey: key32Schema,
+  code: z.string().trim().max(32),
+});
+export const createTokenRequest = z.object({
+  name: nameSchema,
+  expiresInDays: z.number().int().min(1).max(365).optional(),
+});
+
+export const createProjectRequest = z.object({
+  id: idSchema,
+  name: nameSchema,
+  description: z.string().trim().max(280).default(''),
+  wrappedProjectKey: wrappedKeySchema,
+});
+export const updateProjectRequest = z
+  .object({ name: nameSchema, description: z.string().trim().max(280) })
+  .partial()
+  .refine((v) => Object.keys(v).length > 0, 'nothing to update');
+
+export const shareRequest = z.object({ email: emailSchema, role: assignableRoleSchema });
+export const updateMemberRequest = z.object({ role: assignableRoleSchema });
+export const fulfilKeyRequest = z.object({
+  wrappedProjectKey: wrappedKeySchema,
+  keyVersion: z.number().int().min(1),
+});
+export const instanceInviteRequest = z.object({ email: emailSchema });
+
+export const createSecretRequest = z.object({
+  id: idSchema,
+  label: labelSchema,
+  type: secretTypeSchema,
+  ciphertext: ciphertextSchema,
+  keyVersion: z.number().int().min(1),
+});
+export const updateSecretRequest = z
+  .object({
+    label: labelSchema.optional(),
+    type: secretTypeSchema.optional(),
+    value: z
+      .object({
+        ciphertext: ciphertextSchema,
+        version: z.number().int().min(2),
+        keyVersion: z.number().int().min(1),
+      })
+      .optional(),
+  })
+  .refine(
+    (v) => v.label !== undefined || v.type !== undefined || v.value !== undefined,
+    'nothing to update',
+  );
+
+export const rotateProjectRequest = z.object({
+  keyVersion: z.number().int().min(2),
+  members: z.array(z.object({ userId: idSchema, wrappedProjectKey: wrappedKeySchema })).max(10_000),
+  secrets: z
+    .array(
+      z.object({
+        secretId: idSchema,
+        version: z.number().int().min(1),
+        ciphertext: ciphertextSchema,
+      }),
+    )
+    .max(100_000),
+});
+
+export type KdfParamsDto = z.infer<typeof kdfParamsSchema>;
+export type RegisterRequest = z.input<typeof registerRequest>;
+export type LoginRequest = z.input<typeof loginRequest>;
+export type ChangePasswordRequest = z.infer<typeof changePasswordRequest>;
+export type RecoverCompleteRequest = z.infer<typeof recoverCompleteRequest>;
+export type RotateRecoveryKeyRequest = z.infer<typeof rotateRecoveryKeyRequest>;
+export type CreateProjectRequest = z.input<typeof createProjectRequest>;
+export type UpdateProjectRequest = z.infer<typeof updateProjectRequest>;
+export type ShareRequest = z.infer<typeof shareRequest>;
+export type CreateSecretRequest = z.infer<typeof createSecretRequest>;
+export type UpdateSecretRequest = z.infer<typeof updateSecretRequest>;
+export type RotateProjectRequest = z.infer<typeof rotateProjectRequest>;
+export type CreateTokenRequest = z.infer<typeof createTokenRequest>;
