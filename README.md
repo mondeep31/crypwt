@@ -1,0 +1,121 @@
+# crypwt
+
+A self-hosted vault for passwords, API keys, environment files, SSH keys and MFA seeds, organised by project and shared by email address.
+
+- **Dashboard** (Next.js), **CLI** (`crypwt`) and **API** (Hono + Postgres).
+- **Hosted MCP endpoint** so an agent can list what you have and share projects, without ever seeing a value.
+- **End-to-end encrypted**: values are encrypted on your device. The server stores ciphertext and cannot read it.
+
+## Run it
+
+Requires Docker.
+
+```sh
+cp .env.example .env
+# fill in WEB_ORIGIN, APP_ENCRYPTION_KEY (openssl rand -base64 32), POSTGRES_PASSWORD (openssl rand -hex 24)
+docker compose up -d --build
+```
+
+Open `WEB_ORIGIN` (default `http://localhost:3000`). The first account created becomes the instance admin; after that, registration needs an invite.
+
+Only the dashboard port is published. The API is served under `/api` and the MCP endpoint at `/api/mcp`, so one origin covers everything. For anything beyond localhost, put a TLS-terminating proxy (Caddy, nginx, Traefik) in front, set `WEB_ORIGIN` to the `https://` URL and `TRUST_PROXY=2`.
+
+## CLI
+
+```sh
+npm ci && npm run build -w crypwt
+npm link -w crypwt          # or: node apps/cli/dist/index.js
+
+crypwt register --url https://vault.example.com/api
+crypwt login
+
+crypwt project create backend
+crypwt secret set db-root                     # asks for username, password, url
+crypwt secret set stripe -t api_key --stdin key < key.txt
+crypwt secret get db-root -f password
+crypwt env push .env                          # store a .env file
+crypwt run -- npm start                       # run with it injected
+crypwt ssh add deploy ~/.ssh/id_ed25519
+crypwt totp add github                        # asks for the seed
+crypwt totp code github
+crypwt share dev@example.com --role editor
+crypwt unshare dev@example.com
+crypwt token create my-agent                  # for MCP
+```
+
+`crypwt --help` lists everything. The session and the unlocked key live in the OS keychain; `crypwt lock` drops the key. For unattended use set `CRYPWT_PASSWORD`, and `CRYPWT_CREDENTIAL_STORE=file` where no keychain exists.
+
+Secret types: `login`, `env`, `ssh_key`, `totp`, `api_key`, `note`, `custom`. Any other type id is accepted as free-form fields.
+
+## MCP
+
+Create a token in Settings or with `crypwt token create <name>`, then point an MCP client at the endpoint:
+
+```sh
+claude mcp add --transport http crypwt https://vault.example.com/api/mcp \
+  --header "Authorization: Bearer cwt_..."
+```
+
+Tools: `list_projects`, `list_secrets`, `list_members`, `share_project`, `revoke_access`, `list_pending_shares`.
+
+A token opens the MCP endpoint and nothing else; no REST route accepts it, and no MCP tool reads ciphertext. When an agent shares a project the grant is recorded at once, and the recipient can decrypt after the CLI or dashboard of a project admin is next used. Turn on "Ask me before an agent share takes effect" in Settings to approve each one by hand.
+
+## Security model
+
+```
+master password --Argon2id (64 MiB, t=3)--> master key
+    master key --HKDF--> auth key   sent to the server, stored as an Argon2id hash
+    master key --HKDF--> KEK        never leaves the device
+account key   random, wrapped by the KEK and separately by the recovery key
+X25519 pair   private half wrapped by the account key
+project key   random, sealed to each member's public key
+secret        XChaCha20-Poly1305 under the project key, bound to project, secret and version
+```
+
+What the server holds: emails, project names, secret labels and types, membership, audit log, and ciphertext.
+What it never holds: the master password, any key that decrypts, or a secret value.
+
+Other properties:
+
+- Sessions and tokens are 256-bit random values stored only as SHA-256 hashes. Dashboard sessions use an `HttpOnly`, `SameSite=Strict`, host-locked cookie plus an origin check.
+- Removing a member flags the project; the next admin client replaces the project key and re-encrypts every stored version. Still change any secret that person has seen.
+- Account 2FA (TOTP) with single-use recovery codes. Each code step is accepted once.
+- A forgotten master password can only be reset with the recovery key shown at signup. There is no server-side reset, by design.
+- Strict Content-Security-Policy with per-request nonces, no CORS, no caching of responses, rate limits and lockout on authentication.
+
+Known limits, stated plainly:
+
+- The server distributes public keys. A compromised server could substitute one when you share. Compare the key fingerprint (Settings, `crypwt whoami`, `crypwt members`) out of band for sensitive projects.
+- Labels and project names are readable by the server so the hosted MCP endpoint can list them. Do not put secrets in labels.
+- With `ALLOW_OPEN_SIGNUP=true` email addresses are not verified. Keep it off unless every registrant is trusted.
+- The dashboard is served by the same host that stores your data, as with any web vault. The CLI does not have that dependency.
+- Rate limiting is in process memory, which suits a single instance.
+- This code has not had an independent security audit.
+
+## Operations
+
+- **Back up** the Postgres volume and `APP_ENCRYPTION_KEY`. The database alone reveals no secret values.
+- `APP_ENCRYPTION_KEY` protects account 2FA seeds. If it is lost, affected users sign in with a recovery code and re-enrol.
+- Optional `SMTP_URL` emails invite links; without it the person sharing is shown the link to pass on.
+- Migrations run automatically when the API starts.
+
+## Development
+
+```sh
+npm ci
+docker run -d --name crypwt-pg -e POSTGRES_USER=crypwt -e POSTGRES_PASSWORD=dev -e POSTGRES_DB=crypwt -p 5432:5432 postgres:17-alpine
+cp .env.example .env    # set APP_ENCRYPTION_KEY and DATABASE_URL=postgres://crypwt:dev@localhost:5432/crypwt
+npm run dev:api         # http://localhost:4000
+npm run dev:web         # http://localhost:3000
+npm test && npm run typecheck && npm run lint
+```
+
+| Path              | What                                                                |
+| ----------------- | ------------------------------------------------------------------- |
+| `packages/crypto` | Key hierarchy, AEAD, sealed boxes, TOTP. Shared by browser and CLI. |
+| `packages/shared` | Request schemas, secret types, typed API client, vault client.      |
+| `apps/api`        | REST API, MCP endpoint, migrations.                                 |
+| `apps/web`        | Dashboard.                                                          |
+| `apps/cli`        | `crypwt` command.                                                   |
+
+API tests run against an in-process Postgres (PGlite), so `npm test` needs no database.
