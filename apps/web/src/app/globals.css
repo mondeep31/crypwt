@@ -2,13 +2,21 @@
 
 @theme {
   --color-bg: #0a0a0b;
+  --color-sidebar: #0d0d0f;
   --color-surface: #111113;
   --color-raised: #17171a;
+  --color-hover: #1c1c20;
   --color-line: #222226;
+  --color-line-strong: #2e2e34;
   --color-fg: #ededef;
   --color-muted: #8b8b93;
   --color-faint: #5c5c64;
+  --color-accent: #9aa6ff;
+  --color-accent-soft: #9aa6ff1f;
   --color-danger: #f0616d;
+  --color-danger-soft: #f0616d1a;
+  --color-warn: #e8b562;
+  --color-warn-soft: #e8b5621a;
   --color-ok: #6fcf97;
   --font-sans: var(--font-manrope), ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
@@ -29,10 +37,24 @@ body {
 }
 
 :focus-visible {
-  outline: 1px solid var(--color-fg);
+  outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
 
 ::selection {
   background: #2e2e35;
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.6);
+  backdrop-filter: blur(2px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+  }
 }

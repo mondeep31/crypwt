@@ -1,94 +1,42 @@
 'use client';
 
-import type { Project } from '@crypwt/shared';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Badge, Button, ErrorText, Input, Muted, Panel } from '@/components/ui';
-import { api, errorMessage, useUnlocked } from '@/lib/vault-context';
+import { useEffect, useState } from 'react';
+import { NewOrgDialog } from '@/components/create-dialogs';
+import { BuildingIcon, PlusIcon } from '@/components/icons';
+import { Button, EmptyState, ErrorText, PageHeader } from '@/components/ui';
+import { orgPath, useOrgs } from '@/lib/org-context';
 
-export default function ProjectsPage() {
-  const { vault } = useUnlocked();
+/** Entry point after sign-in: opens the last used organization, or helps create the first. */
+export default function Home() {
+  const { orgs, currentOrg, error } = useOrgs();
   const router = useRouter();
-  const [projects, setProjects] = useState<Project[]>();
   const [creating, setCreating] = useState(false);
-  const [name, setName] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
 
-  const load = useCallback(() => {
-    api.projects.list().then(
-      (r) => setProjects(r.projects),
-      (e) => setError(errorMessage(e)),
-    );
-  }, []);
-  useEffect(load, [load]);
+  useEffect(() => {
+    if (currentOrg) router.replace(orgPath(currentOrg.id));
+  }, [currentOrg, router]);
 
-  async function create(event: FormEvent) {
-    event.preventDefault();
-    setBusy(true);
-    setError('');
-    try {
-      const project = await vault.createProject(name.trim());
-      router.push(`/projects/${project.id}`);
-    } catch (caught) {
-      setError(errorMessage(caught));
-      setBusy(false);
-    }
-  }
+  if (error) return <ErrorText>{error}</ErrorText>;
+  if (!orgs || orgs.length > 0) return null;
 
   return (
-    <div className="space-y-6">
-      <div className="flex h-9 items-center justify-between">
-        <h1 className="text-xl font-semibold tracking-tight">Projects</h1>
-        {!creating && (
+    <div className="space-y-8">
+      <PageHeader title="Welcome to crypwt" />
+      <EmptyState
+        icon={<BuildingIcon />}
+        title="Create your first organization"
+        action={
           <Button variant="primary" onClick={() => setCreating(true)}>
-            New project
+            <PlusIcon />
+            New organization
           </Button>
-        )}
-      </div>
-
-      {creating && (
-        <form onSubmit={create} className="flex gap-2">
-          <Input
-            placeholder="Project name"
-            required
-            autoFocus
-            maxLength={80}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-          <Button variant="primary" type="submit" busy={busy}>
-            Create
-          </Button>
-          <Button type="button" onClick={() => setCreating(false)}>
-            Cancel
-          </Button>
-        </form>
-      )}
-      <ErrorText>{error}</ErrorText>
-
-      {projects && projects.length === 0 && !creating && <Muted>No projects yet.</Muted>}
-      {projects && projects.length > 0 && (
-        <Panel className="divide-y divide-line">
-          {projects.map((project) => (
-            <Link
-              key={project.id}
-              href={`/projects/${project.id}`}
-              className="flex items-center justify-between gap-4 px-4 py-3.5 transition-colors hover:bg-raised"
-            >
-              <span className="flex min-w-0 items-center gap-3">
-                <span className="truncate font-semibold">{project.name}</span>
-                {project.status === 'pending_key' && <Badge tone="warn">awaiting key</Badge>}
-              </span>
-              <span className="shrink-0 text-[13px] text-muted">
-                {project.secretCount} {project.secretCount === 1 ? 'secret' : 'secrets'} ·{' '}
-                {project.role}
-              </span>
-            </Link>
-          ))}
-        </Panel>
-      )}
+        }
+      >
+        Organizations hold your projects. Org owners manage every project in them; reading a
+        project&apos;s secrets still needs membership of that project.
+      </EmptyState>
+      <NewOrgDialog open={creating} onClose={() => setCreating(false)} />
     </div>
   );
 }

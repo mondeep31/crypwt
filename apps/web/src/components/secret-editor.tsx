@@ -1,6 +1,6 @@
 'use client';
 
-import { parseTotp } from '@crypwt/crypto';
+import { inspectPrivateKey, inspectPublicKey, parseTotp } from '@crypwt/crypto';
 import {
   formatDotenv,
   parseDotenv,
@@ -10,9 +10,62 @@ import {
   type Project,
   type SecretPayload,
 } from '@crypwt/shared';
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { errorMessage, useUnlocked } from '@/lib/vault-context';
 import { Button, ErrorText, Field, Input, Panel, Select, Textarea } from './ui';
+
+/** Checks a pasted SSH key as it is typed, so problems show before saving. */
+function SshKeyHint({
+  field,
+  value,
+  publicKeyMissing,
+  onUsePublic,
+}: {
+  field: 'private_key' | 'public_key';
+  value: string;
+  publicKeyMissing: boolean;
+  onUsePublic: (publicKey: string) => void;
+}) {
+  const result = useMemo(() => {
+    if (!value.trim()) return null;
+    try {
+      if (field === 'public_key') {
+        const info = inspectPublicKey(value);
+        return { ok: true as const, label: info.label, fingerprint: info.fingerprint };
+      }
+      const info = inspectPrivateKey(value);
+      return { ok: true as const, ...info };
+    } catch (error) {
+      return { ok: false as const, message: (error as Error).message };
+    }
+  }, [field, value]);
+
+  if (!result) return null;
+  if (!result.ok) return <p className="mt-1.5 text-[12px] text-danger">{result.message}</p>;
+  const publicKey = 'publicKey' in result ? result.publicKey : null;
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
+      <span className="text-ok">✓ {result.label}</span>
+      {'encrypted' in result && result.encrypted && (
+        <span className="text-warn">passphrase-protected: store the passphrase below</span>
+      )}
+      {result.fingerprint && (
+        <span className="min-w-0 truncate font-mono text-[11px] text-muted">
+          {result.fingerprint}
+        </span>
+      )}
+      {publicKeyMissing && publicKey && (
+        <button
+          type="button"
+          onClick={() => onUsePublic(publicKey)}
+          className="font-semibold text-accent hover:underline"
+        >
+          Fill in the public key
+        </button>
+      )}
+    </div>
+  );
+}
 
 interface Row {
   key: string;
@@ -184,11 +237,29 @@ export function SecretEditor({
               hint={field.required ? undefined : 'optional'}
             >
               {field.multiline ? (
-                <Textarea
-                  required={field.required}
-                  value={fields[field.key] ?? ''}
-                  onChange={(e) => setFields({ ...fields, [field.key]: e.target.value })}
-                />
+                <>
+                  <Textarea
+                    required={field.required}
+                    placeholder={
+                      field.key === 'private_key'
+                        ? '-----BEGIN OPENSSH PRIVATE KEY-----'
+                        : field.key === 'public_key'
+                          ? 'ssh-ed25519 AAAA... comment'
+                          : undefined
+                    }
+                    value={fields[field.key] ?? ''}
+                    onChange={(e) => setFields({ ...fields, [field.key]: e.target.value })}
+                  />
+                  {typeId === 'ssh_key' &&
+                    (field.key === 'private_key' || field.key === 'public_key') && (
+                      <SshKeyHint
+                        field={field.key}
+                        value={fields[field.key] ?? ''}
+                        publicKeyMissing={!fields.public_key?.trim()}
+                        onUsePublic={(publicKey) => setFields({ ...fields, public_key: publicKey })}
+                      />
+                    )}
+                </>
               ) : (
                 <div className="flex gap-2">
                   <Input

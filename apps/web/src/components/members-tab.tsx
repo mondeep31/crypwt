@@ -3,8 +3,7 @@
 import { fingerprint, fromBase64Url } from '@crypwt/crypto';
 import {
   ASSIGNABLE_ROLES,
-  canManageRole,
-  roleAtLeast,
+  canManageProject,
   type AssignableRole,
   type AuditEntry,
   type MembersResponse,
@@ -12,10 +11,32 @@ import {
 } from '@crypwt/shared';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, errorMessage, useUnlocked } from '@/lib/vault-context';
-import { Badge, Button, ErrorText, Input, Muted, Panel, RevealOnce, Select } from './ui';
+import { useConfirm } from './dialog';
+import { ActivityIcon } from './icons';
+import {
+  Avatar,
+  Badge,
+  Button,
+  Callout,
+  EmptyState,
+  ErrorText,
+  Input,
+  Muted,
+  Panel,
+  RevealOnce,
+  Select,
+  timeAgo,
+} from './ui';
+
+const ROLE_HELP: Record<AssignableRole, string> = {
+  owner: 'reads, writes and manages members',
+  editor: 'reads and writes secrets',
+  viewer: 'reads secrets',
+};
 
 export function MembersTab({ project, onChanged }: { project: Project; onChanged: () => void }) {
   const { vault, account } = useUnlocked();
+  const confirm = useConfirm();
   const [data, setData] = useState<MembersResponse>();
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<AssignableRole>('viewer');
@@ -24,8 +45,9 @@ export function MembersTab({ project, onChanged }: { project: Project; onChanged
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const canManage = project.status === 'active' && roleAtLeast(project.role, 'admin');
-  const grantable = ASSIGNABLE_ROLES.filter((candidate) => canManageRole(project.role, candidate));
+  const canManage = canManageProject(project.role, project.orgRole);
+  // Only a member holding the key can hand it over or replace it.
+  const holdsKey = project.access === 'member' && project.status === 'active';
 
   const load = useCallback(() => {
     api.members.list(project.id).then(setData, (e) => setError(errorMessage(e)));
@@ -52,64 +74,105 @@ export function MembersTab({ project, onChanged }: { project: Project; onChanged
     void run(async () => {
       const result = await api.members.share(project.id, { email, role });
       if (result.outcome === 'shared') {
-        // This browser holds the key, so the recipient gets it right away.
-        await vault.fulfilKeyRequests(async () => true);
-        setNotice(`${result.email} now has access.`);
+        if (holdsKey) {
+          // This browser holds the key, so the recipient gets it right away.
+          await vault.fulfilKeyRequests(async () => true);
+          setNotice(`${result.email} now has access as ${result.role}.`);
+        } else {
+          setNotice(
+            `${result.email} was added as ${result.role}. They can read secrets once a project owner is next online.`,
+          );
+        }
       } else if (result.emailed) {
         setNotice(`${result.email} has no account yet. An invite was emailed.`);
       } else {
         setInviteUrl(result.inviteUrl ?? '');
       }
       setEmail('');
+      onChanged();
     });
   };
 
-  const remove = (userId: string, memberEmail: string) => {
+  const changeRole = (userId: string, memberEmail: string, next: AssignableRole) =>
+    void run(async () => {
+      await api.members.setRole(project.id, userId, next);
+      setNotice(`${memberEmail} is now ${next}.`);
+    });
+
+  const remove = async (userId: string, memberEmail: string) => {
     const leaving = userId === account.id;
-    if (
-      !window.confirm(
-        leaving ? `Leave "${project.name}"?` : `Remove ${memberEmail} from "${project.name}"?`,
-      )
-    )
-      return;
+    const ok = await confirm({
+      title: leaving ? `Leave ${project.name}?` : `Remove ${memberEmail}?`,
+      body: leaving
+        ? 'You will lose access to its secrets. A project owner can add you back.'
+        : 'They lose access at once and the project key is replaced. Change any secret they have seen.',
+      confirmLabel: leaving ? 'Leave project' : 'Remove',
+      danger: true,
+    });
+    if (!ok) return;
     void run(async () => {
       await api.members.remove(project.id, userId);
       if (leaving) return onChanged();
-      // Replaces the project key so the removed member's copy opens nothing new.
-      await vault.maintain();
-      setNotice(
-        `${memberEmail} was removed and the project key replaced. Change any secret they have seen.`,
-      );
+      if (holdsKey && project.role === 'owner') {
+        // Replaces the project key so the removed member's copy opens nothing new.
+        await vault.maintain();
+        setNotice(
+          `${memberEmail} was removed and the project key replaced. Change any secret they have seen.`,
+        );
+      } else {
+        setNotice(
+          `${memberEmail} was removed. The key is replaced when a project owner is next online.`,
+        );
+      }
       onChanged();
     });
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {canManage && (
-        <form onSubmit={share} className="grid gap-2 sm:grid-cols-[1fr_7rem_auto]">
-          <Input
-            type="email"
-            required
-            placeholder="Email address"
-
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-          />
-          <Select value={role} onChange={(e) => setRole(e.target.value as AssignableRole)}>
-            {grantable.map((candidate) => (
-              <option key={candidate} value={candidate}>
-                {candidate}
-              </option>
-            ))}
-          </Select>
-          <Button variant="primary" type="submit" busy={busy}>
-            Share
-          </Button>
-        </form>
+        <Panel className="p-4">
+          <form onSubmit={share} className="space-y-2">
+            <p className="text-[13px] font-semibold">Add someone</p>
+            <div className="grid gap-2 sm:grid-cols-[1fr_8rem_auto]">
+              <Input
+                type="email"
+                required
+                aria-label="Email address"
+                placeholder="name@example.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+              <Select
+                aria-label="Role"
+                value={role}
+                onChange={(e) => setRole(e.target.value as AssignableRole)}
+              >
+                {ASSIGNABLE_ROLES.map((candidate) => (
+                  <option key={candidate} value={candidate}>
+                    {candidate}
+                  </option>
+                ))}
+              </Select>
+              <Button variant="primary" type="submit" busy={busy}>
+                Share
+              </Button>
+            </div>
+            <p className="text-[12px] text-faint">
+              {role[0]!.toUpperCase() + role.slice(1)} {ROLE_HELP[role]}. They also join the
+              organization as a member.
+            </p>
+          </form>
+        </Panel>
+      )}
+      {canManage && !holdsKey && (
+        <Callout>
+          You are not a member of this project, so you cannot hand over its key. People you add get
+          access once one of its owners is next online.
+        </Callout>
       )}
       <ErrorText>{error}</ErrorText>
-      {notice && <Muted>{notice}</Muted>}
+      {notice && <Callout tone="ok">{notice}</Callout>}
       {inviteUrl && (
         <RevealOnce
           title="Invite link"
@@ -122,32 +185,51 @@ export function MembersTab({ project, onChanged }: { project: Project; onChanged
         <Panel className="divide-y divide-line">
           {data.members.map((member) => {
             const self = member.userId === account.id;
-            const removable = self
-              ? member.role !== 'owner'
-              : canManage && canManageRole(project.role, member.role);
             return (
               <div
                 key={member.userId}
-                className="flex items-center justify-between gap-4 px-4 py-3"
+                className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3"
               >
-                <div className="min-w-0">
-                  <p className="flex items-center gap-2 truncate font-semibold">
-                    {member.email}
-                    {member.status === 'pending_key' && <Badge tone="warn">awaiting key</Badge>}
-                    {member.grantedVia === 'mcp' && <Badge>via agent</Badge>}
-                  </p>
-                  <p className="font-mono text-[11px] text-faint" title="Public key fingerprint">
-                    {fingerprint(fromBase64Url(member.publicKey))}
-                  </p>
+                <div className="flex min-w-0 items-center gap-3">
+                  <Avatar name={member.email} />
+                  <div className="min-w-0">
+                    <p className="flex flex-wrap items-center gap-2 font-semibold">
+                      <span className="truncate">{member.email}</span>
+                      {self && <Badge>you</Badge>}
+                      {member.status === 'pending_key' && <Badge tone="warn">awaiting key</Badge>}
+                      {member.grantedVia === 'mcp' && <Badge>via agent</Badge>}
+                    </p>
+                    <p className="font-mono text-[11px] text-faint" title="Public key fingerprint">
+                      {fingerprint(fromBase64Url(member.publicKey))}
+                    </p>
+                  </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-4 text-[13px] text-muted">
-                  {member.role}
-                  {removable && (
+                <div className="flex shrink-0 items-center gap-3 text-[13px] text-muted">
+                  {canManage && !self ? (
+                    <Select
+                      aria-label={`Role of ${member.email}`}
+                      className="h-8 w-28 text-[13px]"
+                      value={member.role}
+                      disabled={busy}
+                      onChange={(e) =>
+                        changeRole(member.userId, member.email, e.target.value as AssignableRole)
+                      }
+                    >
+                      {ASSIGNABLE_ROLES.map((candidate) => (
+                        <option key={candidate} value={candidate}>
+                          {candidate}
+                        </option>
+                      ))}
+                    </Select>
+                  ) : (
+                    <span className="w-16 text-right">{member.role}</span>
+                  )}
+                  {(self || canManage) && (
                     <Button
                       variant="ghost"
                       className="hover:text-danger"
                       disabled={busy}
-                      onClick={() => remove(member.userId, member.email)}
+                      onClick={() => void remove(member.userId, member.email)}
                     >
                       {self ? 'Leave' : 'Remove'}
                     </Button>
@@ -158,11 +240,16 @@ export function MembersTab({ project, onChanged }: { project: Project; onChanged
           })}
           {data.invites.map((invite) => (
             <div key={invite.id} className="flex items-center justify-between gap-4 px-4 py-3">
-              <p className="flex items-center gap-2 truncate text-muted">
-                {invite.email}
-                <Badge>invited</Badge>
-              </p>
-              <div className="flex shrink-0 items-center gap-4 text-[13px] text-muted">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex size-7 shrink-0 items-center justify-center rounded-md border border-dashed border-line-strong text-faint">
+                  @
+                </span>
+                <p className="flex min-w-0 items-center gap-2 text-muted">
+                  <span className="truncate">{invite.email}</span>
+                  <Badge>invited</Badge>
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-3 text-[13px] text-muted">
                 {invite.role}
                 {canManage && (
                   <Button
@@ -183,6 +270,34 @@ export function MembersTab({ project, onChanged }: { project: Project; onChanged
   );
 }
 
+export function AuditList({ entries }: { entries: AuditEntry[] }) {
+  if (entries.length === 0) {
+    return <EmptyState icon={<ActivityIcon />} title="Nothing yet" />;
+  }
+  return (
+    <Panel className="divide-y divide-line">
+      {entries.map((entry) => (
+        <div
+          key={entry.id}
+          className="grid gap-x-4 gap-y-0.5 px-4 py-2.5 text-[13px] sm:grid-cols-[1fr_auto]"
+        >
+          <p className="min-w-0 truncate">
+            <span className="font-mono text-[12px]">{entry.action}</span>
+            {entry.projectName && <span className="text-muted"> in {entry.projectName}</span>}
+            {entry.target && <span className="text-muted"> · {entry.target}</span>}
+          </p>
+          <p
+            className="text-muted sm:text-right"
+            title={new Date(entry.createdAt).toLocaleString()}
+          >
+            {entry.actorEmail ?? 'deleted user'} · {entry.via} · {timeAgo(entry.createdAt)}
+          </p>
+        </div>
+      ))}
+    </Panel>
+  );
+}
+
 export function ActivityTab({ project }: { project: Project }) {
   const [entries, setEntries] = useState<AuditEntry[]>();
   const [error, setError] = useState('');
@@ -195,22 +310,6 @@ export function ActivityTab({ project }: { project: Project }) {
   }, [project.id]);
 
   if (error) return <ErrorText>{error}</ErrorText>;
-  if (!entries) return null;
-  if (entries.length === 0) return <Muted>Nothing yet.</Muted>;
-  return (
-    <Panel className="divide-y divide-line">
-      {entries.map((entry) => (
-        <div key={entry.id} className="grid grid-cols-[1fr_auto] gap-x-4 px-4 py-2.5 text-[13px]">
-          <p className="truncate">
-            <span className="font-mono text-[12px]">{entry.action}</span>
-            {entry.target && <span className="text-muted"> {entry.target}</span>}
-          </p>
-          <p className="text-right text-muted">
-            {entry.actorEmail ?? 'deleted user'} · {entry.via} ·{' '}
-            {new Date(entry.createdAt).toLocaleString()}
-          </p>
-        </div>
-      ))}
-    </Panel>
-  );
+  if (!entries) return <Muted>Loading</Muted>;
+  return <AuditList entries={entries} />;
 }

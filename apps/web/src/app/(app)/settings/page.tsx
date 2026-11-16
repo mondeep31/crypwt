@@ -486,7 +486,7 @@ export default function SettingsPage() {
   const { account } = useUnlocked();
   return (
     <div className="space-y-10">
-      <h1 className="text-xl font-semibold tracking-tight">Settings</h1>
+      <h1 className="text-xl font-semibold tracking-tight">Account settings</h1>
       <AccountSection />
       <PasswordSection />
       <TwoFactorSection />
