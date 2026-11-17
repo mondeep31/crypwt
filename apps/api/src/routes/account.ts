@@ -1,12 +1,15 @@
 import { generateTotpSecret, parseTotp, totpUri, verifyTotp } from '@crypwt/crypto';
 import {
+  addPasskeyRequest,
   changePasswordRequest,
+  passkeyAssertionRequest,
   createTokenRequest,
   rotateRecoveryKeyRequest,
   totpDisableRequest,
   totpEnableRequest,
   updateAccountRequest,
   type ApiTokenInfo,
+  type PasskeyUnlock,
   type SessionInfo,
   type UnlockGrant,
 } from '@crypwt/shared';
@@ -29,6 +32,14 @@ import {
 } from '../lib/secrets';
 import { requireSession, revokeSessions } from '../lib/sessions';
 import { verifySecondFactor } from '../lib/totp';
+import {
+  addPasskey,
+  assertionOptions,
+  listPasskeys,
+  registrationOptions,
+  removePasskey,
+  verifyPasskeyUse,
+} from '../services/passkeys';
 import { toAccount } from './auth';
 
 const MAX_TOKENS = 25;
@@ -146,6 +157,56 @@ export function accountRoutes(deps: Deps) {
   app.delete('/unlock', async (c) => {
     await unlocks.delete(webSessionId(c.get('auth')));
     return c.body(null, 204);
+  });
+
+  // Passkeys: another way to log in and unlock, next to the master password.
+  app.get('/passkeys', async (c) =>
+    c.json({ passkeys: await listPasskeys(db, c.get('auth').user.id) }),
+  );
+
+  app.post('/passkeys/options', async (c) => {
+    const auth = c.get('auth');
+    webSessionId(auth);
+    return c.json(await registrationOptions(deps, auth.user));
+  });
+
+  app.post('/passkeys', async (c) => {
+    const auth = c.get('auth');
+    webSessionId(auth);
+    const body = await parseBody(c, addPasskeyRequest);
+    // A stolen session must not be able to add a lasting way in.
+    await reauthenticate(auth.user, body.authKey, auth.ip);
+    return c.json(await addPasskey(deps, auth, body), 201);
+  });
+
+  app.delete('/passkeys/:id', async (c) => {
+    await removePasskey(deps, c.get('auth'), idParam(c, 'id'));
+    return c.body(null, 204);
+  });
+
+  app.post('/passkeys/unlock/options', async (c) => {
+    const auth = c.get('auth');
+    webSessionId(auth);
+    return c.json(await assertionOptions(deps, auth.user.id));
+  });
+
+  /** Hands the passkey's copy of the account key back once the passkey has signed. */
+  app.post('/passkeys/unlock', async (c) => {
+    const auth = c.get('auth');
+    webSessionId(auth);
+    limiter.hit(`passkey-unlock:${auth.user.id}`, 20, 15 * 60_000);
+    const body = await parseBody(c, passkeyAssertionRequest);
+    const { passkey } = await verifyPasskeyUse(
+      deps,
+      body.challengeId,
+      body.credential,
+      auth.user.id,
+    );
+    const unlock: PasskeyUnlock = {
+      credentialId: passkey.credentialId,
+      wrappedAccountKey: passkey.wrappedAccountKey,
+    };
+    return c.json(unlock);
   });
 
   app.get('/sessions', async (c) => {

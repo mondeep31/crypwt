@@ -1,5 +1,7 @@
 import type {
+  AddPasskeyRequest,
   ChangePasswordRequest,
+  PasskeyAssertionJSON,
   CreateOrgRequest,
   OrgMemberRequest,
   OrgRole,
@@ -24,6 +26,11 @@ import type {
   AuditPage,
   AuditQuery,
   AuthResponse,
+  PasskeyAssertionOptions,
+  PasskeyInfo,
+  PasskeyLoginResponse,
+  PasskeyRegistrationOptions,
+  PasskeyUnlock,
   KeyRequest,
   MembersResponse,
   Org,
@@ -116,6 +123,13 @@ export function createApiClient(options: ApiClientOptions) {
       signupMode: () => get<{ mode: SignupMode }>('/v1/auth/signup-mode'),
       prelogin: (email: string) => post<PreloginResponse>('/v1/auth/prelogin', { email }),
       register: (body: RegisterRequest) => post<AuthResponse>('/v1/auth/register', body),
+      passkeyOptions: () => post<PasskeyAssertionOptions>('/v1/auth/passkey/options', {}),
+      passkeyLogin: (challengeId: string, credential: PasskeyAssertionJSON) =>
+        post<PasskeyLoginResponse>('/v1/auth/passkey/login', {
+          challengeId,
+          credential,
+          client: 'web',
+        }),
       login: (body: LoginRequest) => post<AuthResponse>('/v1/auth/login', body),
       logout: () => post<void>('/v1/auth/logout'),
       recoverStart: (email: string, recoveryAuthKey: string) =>
@@ -128,6 +142,15 @@ export function createApiClient(options: ApiClientOptions) {
       update: (body: { confirmAgentShares: boolean }) =>
         request<Account>('PATCH', '/v1/account', body),
       changePassword: (body: ChangePasswordRequest) => post<void>('/v1/account/password', body),
+      passkeys: () => get<{ passkeys: PasskeyInfo[] }>('/v1/account/passkeys'),
+      passkeyRegistrationOptions: () =>
+        post<PasskeyRegistrationOptions>('/v1/account/passkeys/options', {}),
+      addPasskey: (body: AddPasskeyRequest) => post<PasskeyInfo>('/v1/account/passkeys', body),
+      removePasskey: (id: string) => request<void>('DELETE', `/v1/account/passkeys/${id}`),
+      passkeyUnlockOptions: () =>
+        post<PasskeyAssertionOptions>('/v1/account/passkeys/unlock/options', {}),
+      passkeyUnlock: (challengeId: string, credential: PasskeyAssertionJSON) =>
+        post<PasskeyUnlock>('/v1/account/passkeys/unlock', { challengeId, credential }),
       rotateRecoveryKey: (body: RotateRecoveryKeyRequest) =>
         post<void>('/v1/account/recovery-key', body),
       /** Starts a fresh unlock window for this browser session; the previous key stops working. */

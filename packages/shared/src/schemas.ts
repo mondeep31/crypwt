@@ -114,6 +114,53 @@ export const createTokenRequest = z.object({
   expiresInDays: z.number().int().min(1).max(365).optional(),
 });
 
+const base64UrlSchema = z.string().regex(BASE64URL).max(16_384);
+
+/** A browser's answer to `navigator.credentials.create()`, as WebAuthn's JSON encoding. */
+export const passkeyRegistrationSchema = z.object({
+  id: base64UrlSchema,
+  rawId: base64UrlSchema,
+  type: z.literal('public-key'),
+  response: z.object({
+    clientDataJSON: base64UrlSchema,
+    attestationObject: base64UrlSchema,
+    transports: z.array(z.string().max(32)).max(10).optional(),
+  }),
+  authenticatorAttachment: z.enum(['platform', 'cross-platform']).optional(),
+  clientExtensionResults: z.record(z.string(), z.unknown()).default({}),
+});
+
+/** A browser's answer to `navigator.credentials.get()`. */
+export const passkeyAssertionSchema = z.object({
+  id: base64UrlSchema,
+  rawId: base64UrlSchema,
+  type: z.literal('public-key'),
+  response: z.object({
+    clientDataJSON: base64UrlSchema,
+    authenticatorData: base64UrlSchema,
+    signature: base64UrlSchema,
+    userHandle: base64UrlSchema.optional(),
+  }),
+  authenticatorAttachment: z.enum(['platform', 'cross-platform']).optional(),
+  clientExtensionResults: z.record(z.string(), z.unknown()).default({}),
+});
+
+export const addPasskeyRequest = z.object({
+  challengeId: idSchema,
+  /** Adding a way to log in is sensitive, so the master password is checked again. */
+  authKey: key32Schema,
+  name: nameSchema,
+  credential: passkeyRegistrationSchema,
+  wrappedAccountKey: wrappedKeySchema,
+});
+export const passkeyAssertionRequest = z.object({
+  challengeId: idSchema,
+  credential: passkeyAssertionSchema,
+});
+export const passkeyLoginRequest = passkeyAssertionRequest.extend({
+  client: z.literal('web').default('web'),
+});
+
 export const createOrgRequest = z.object({ name: nameSchema });
 export const updateOrgRequest = z.object({ name: nameSchema });
 export const orgMemberRequest = z.object({ email: emailSchema, role: orgRoleSchema });
@@ -203,3 +250,6 @@ export type CreateSecretRequest = z.infer<typeof createSecretRequest>;
 export type UpdateSecretRequest = z.infer<typeof updateSecretRequest>;
 export type RotateProjectRequest = z.infer<typeof rotateProjectRequest>;
 export type CreateTokenRequest = z.infer<typeof createTokenRequest>;
+export type PasskeyRegistrationJSON = z.input<typeof passkeyRegistrationSchema>;
+export type PasskeyAssertionJSON = z.input<typeof passkeyAssertionSchema>;
+export type AddPasskeyRequest = z.input<typeof addPasskeyRequest>;

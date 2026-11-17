@@ -44,6 +44,52 @@ export interface UnlockGrant {
   expiresInMs: number;
 }
 
+export interface PasskeyInfo {
+  id: string;
+  name: string;
+  /** Synced by its provider (e.g. iCloud Keychain), so it works on the person's other devices. */
+  backedUp: boolean;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export interface PasskeyDescriptor {
+  /** base64url credential id. */
+  id: string;
+  transports: string[];
+}
+
+/** What a browser needs to create a passkey. Binary values are base64url. */
+export interface PasskeyRegistrationOptions {
+  challengeId: string;
+  challenge: string;
+  rpId: string;
+  rpName: string;
+  user: { id: string; name: string; displayName: string };
+  /** Passkeys this account already has, so the same authenticator is not added twice. */
+  excludeCredentials: PasskeyDescriptor[];
+  timeoutMs: number;
+}
+
+/** What a browser needs to use a passkey. An empty list lets the person pick any of theirs. */
+export interface PasskeyAssertionOptions {
+  challengeId: string;
+  challenge: string;
+  rpId: string;
+  allowCredentials: PasskeyDescriptor[];
+  timeoutMs: number;
+}
+
+/** The passkey's copy of the account key, opened in the browser with its PRF output. */
+export interface PasskeyUnlock {
+  credentialId: string;
+  wrappedAccountKey: string;
+}
+
+export interface PasskeyLoginResponse extends AuthResponse {
+  passkey: PasskeyUnlock;
+}
+
 export interface SessionInfo {
   id: string;
   kind: 'web' | 'cli';

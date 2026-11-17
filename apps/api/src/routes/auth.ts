@@ -1,12 +1,14 @@
 import { DEFAULT_KDF_PARAMS } from '@crypwt/crypto';
 import {
   loginRequest,
+  passkeyLoginRequest,
   preloginRequest,
   recoverCompleteRequest,
   recoverStartRequest,
   registerRequest,
   type Account,
   type AuthResponse,
+  type PasskeyLoginResponse,
   type PreloginResponse,
   type RecoverStartResponse,
   type SignupMode,
@@ -35,6 +37,7 @@ import {
   setSessionCookie,
 } from '../lib/sessions';
 import { verifySecondFactor } from '../lib/totp';
+import { assertionOptions, verifyPasskeyUse } from '../services/passkeys';
 import { getCookie } from 'hono/cookie';
 
 const MAX_FAILED_LOGINS = 10;
@@ -256,6 +259,30 @@ export function authRoutes(deps: Deps) {
     const response: AuthResponse = { account: toAccount(user) };
     if (body.client === 'cli') response.token = token;
     else setSessionCookie(c, config, token);
+    return c.json(response);
+  });
+
+  // Passkey login: the person picks a passkey, so no email is needed. A passkey proves both
+  // the device and the person (Touch ID, PIN), so it stands in for the password and 2FA code.
+  app.post('/passkey/options', async (c) => c.json(await assertionOptions(deps, null)));
+
+  app.post('/passkey/login', async (c) => {
+    const body = await parseBody(c, passkeyLoginRequest);
+    const { passkey, user } = await verifyPasskeyUse(deps, body.challengeId, body.credential, null);
+    const token = await createSession(db, user.id, 'web', {
+      ip: c.get('ip'),
+      userAgent: c.req.header('user-agent') ?? null,
+    });
+    await audit(
+      db,
+      { user, via: 'web', ip: c.get('ip') },
+      { action: 'account.login', target: `passkey ${passkey.name}` },
+    );
+    setSessionCookie(c, config, token);
+    const response: PasskeyLoginResponse = {
+      account: toAccount(user),
+      passkey: { credentialId: passkey.credentialId, wrappedAccountKey: passkey.wrappedAccountKey },
+    };
     return c.json(response);
   });
 
