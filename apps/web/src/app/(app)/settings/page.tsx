@@ -6,8 +6,16 @@ import {
   enrollRecovery,
   fingerprint,
   fromBase64Url,
+  unwrapAccountKey,
+  wipe,
+  wrapAccountKeyWithPasskey,
 } from '@crypwt/crypto';
-import { MIN_PASSWORD_LENGTH, type ApiTokenInfo, type SessionInfo } from '@crypwt/shared';
+import {
+  MIN_PASSWORD_LENGTH,
+  type ApiTokenInfo,
+  type PasskeyInfo,
+  type SessionInfo,
+} from '@crypwt/shared';
 import QRCode from 'qrcode';
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import {
@@ -22,6 +30,9 @@ import {
   RevealOnce,
   Section,
 } from '@/components/ui';
+import { useConfirm } from '@/components/dialog';
+import { KeyIcon } from '@/components/icons';
+import { createPasskey, passkeySupport, suggestedPasskeyName } from '@/lib/passkey';
 import { api, errorMessage, useUnlocked, useVault } from '@/lib/vault-context';
 
 function useAction() {
@@ -193,6 +204,165 @@ function PasswordSection() {
           </Button>
         </form>
       )}
+    </Section>
+  );
+}
+
+function PasskeysSection() {
+  const { account, vault } = useUnlocked();
+  const confirm = useConfirm();
+  const { busy, error, run } = useAction();
+  const [passkeys, setPasskeys] = useState<PasskeyInfo[]>();
+  const [support, setSupport] = useState<'supported' | 'unsupported' | 'unknown'>();
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState('');
+  const [password, setPassword] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const load = useCallback(() => api.account.passkeys().then((r) => setPasskeys(r.passkeys)), []);
+  useEffect(() => {
+    void load();
+    void passkeySupport().then(setSupport);
+  }, [load]);
+
+  const add = (event: FormEvent) => {
+    event.preventDefault();
+    setNotice('');
+    void run(async () => {
+      // Check the password here first, so a typo fails before Touch ID creates anything.
+      const { authKey, kek } = await derivePasswordKeys(
+        password,
+        account.kdfSalt,
+        account.kdfParams,
+      );
+      try {
+        wipe(unwrapAccountKey(kek, account.wrappedAccountKey));
+      } catch {
+        throw new Error('Wrong password.');
+      } finally {
+        wipe(kek);
+      }
+      const options = await api.account.passkeyRegistrationOptions();
+      const { credential, prf } = await createPasskey(options);
+      const accountKey = vault.exportAccountKey();
+      const wrappedAccountKey = wrapAccountKeyWithPasskey(accountKey, prf, credential.id);
+      wipe(accountKey, prf);
+      const added = await api.account.addPasskey({
+        challengeId: options.challengeId,
+        authKey,
+        name: name.trim(),
+        credential,
+        wrappedAccountKey,
+      });
+      setAdding(false);
+      setPassword('');
+      setNotice(`Added "${added.name}". You can now log in and unlock with it.`);
+      await load();
+    });
+  };
+
+  const remove = async (passkey: PasskeyInfo) => {
+    const ok = await confirm({
+      title: `Remove the passkey "${passkey.name}"?`,
+      body: 'It can no longer log in or unlock crypwt. Also delete it from your device or password manager.',
+      confirmLabel: 'Remove passkey',
+      danger: true,
+    });
+    if (!ok) return;
+    setNotice('');
+    void run(async () => {
+      await api.account.removePasskey(passkey.id);
+      await load();
+    });
+  };
+
+  return (
+    <Section
+      title="Passkeys"
+      action={
+        !adding &&
+        support !== 'unsupported' && (
+          <Button
+            onClick={() => {
+              setName(suggestedPasskeyName());
+              setNotice('');
+              setAdding(true);
+            }}
+          >
+            Add a passkey
+          </Button>
+        )
+      }
+    >
+      <Muted>
+        Log in and unlock with Touch ID, Face ID, Windows Hello or a security key instead of typing
+        your master password. The password keeps working, and the CLI still uses it.
+      </Muted>
+      {support === 'unsupported' && (
+        <Muted>This browser cannot use passkeys to unlock crypwt.</Muted>
+      )}
+      {adding && (
+        <form onSubmit={add} className="grid gap-2 sm:grid-cols-[1fr_1fr_auto_auto]">
+          <Input
+            aria-label="Passkey name"
+            placeholder="Name, e.g. MacBook"
+            required
+            maxLength={80}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+          <Input
+            type="password"
+            autoComplete="current-password"
+            placeholder="Master password"
+            required
+            autoFocus
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+          <Button type="submit" variant="primary" busy={busy}>
+            Continue
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => {
+              setAdding(false);
+              setPassword('');
+            }}
+          >
+            Cancel
+          </Button>
+        </form>
+      )}
+      {passkeys && passkeys.length > 0 && (
+        <Panel className="divide-y divide-line">
+          {passkeys.map((passkey) => (
+            <Row key={passkey.id}>
+              <span className="flex min-w-0 items-center gap-2">
+                <KeyIcon width={14} height={14} className="shrink-0 text-muted" />
+                <span className="truncate">{passkey.name}</span>
+                {passkey.backedUp && <Badge title="Synced to your other devices">synced</Badge>}
+                <span className="text-[12px] text-faint">
+                  {passkey.lastUsedAt
+                    ? `used ${new Date(passkey.lastUsedAt).toLocaleDateString()}`
+                    : `added ${new Date(passkey.createdAt).toLocaleDateString()}`}
+                </span>
+              </span>
+              <Button
+                variant="ghost"
+                className="hover:text-danger"
+                disabled={busy}
+                onClick={() => void remove(passkey)}
+              >
+                Remove
+              </Button>
+            </Row>
+          ))}
+        </Panel>
+      )}
+      <ErrorText>{error}</ErrorText>
+      {notice && <Muted>{notice}</Muted>}
     </Section>
   );
 }
@@ -540,6 +710,7 @@ export default function SettingsPage() {
       <h1 className="text-xl font-semibold tracking-tight">Account settings</h1>
       <AccountSection />
       <PasswordSection />
+      <PasskeysSection />
       <TwoFactorSection />
       <AgentSection />
       <SessionsSection />

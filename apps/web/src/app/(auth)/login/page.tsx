@@ -5,16 +5,36 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Button, ErrorText, Field, Input } from '@/components/ui';
+import { KeyIcon } from '@/components/icons';
+import { passkeySupport } from '@/lib/passkey';
 import { errorMessage, useVault } from '@/lib/vault-context';
 
 export default function LoginPage() {
-  const { state, login } = useVault();
+  const { state, login, loginWithPasskey } = useVault();
   const router = useRouter();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
   const [needsCode, setNeedsCode] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const [canPasskey, setCanPasskey] = useState(false);
+
+  useEffect(() => {
+    void passkeySupport().then((support) => setCanPasskey(support !== 'unsupported'));
+  }, []);
+
+  async function withPasskey() {
+    setPasskeyBusy(true);
+    setError('');
+    try {
+      await loginWithPasskey();
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setPasskeyBusy(false);
+    }
+  }
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -74,6 +94,25 @@ export default function LoginPage() {
       <Button variant="primary" type="submit" busy={busy} className="w-full">
         Log in
       </Button>
+      {canPasskey && (
+        <>
+          <div className="flex items-center gap-3 text-[12px] text-faint">
+            <span className="h-px flex-1 bg-line" />
+            or
+            <span className="h-px flex-1 bg-line" />
+          </div>
+          <Button
+            type="button"
+            className="w-full"
+            busy={passkeyBusy}
+            disabled={busy}
+            onClick={() => void withPasskey()}
+          >
+            <KeyIcon width={14} height={14} />
+            Log in with a passkey
+          </Button>
+        </>
+      )}
       <div className="flex justify-between text-[13px] text-muted">
         <Link href="/register" className="hover:text-fg">
           Create account

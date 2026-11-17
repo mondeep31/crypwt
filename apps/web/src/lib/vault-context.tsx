@@ -7,6 +7,7 @@ import {
   encrypt,
   fromBase64Url,
   unwrapAccountKey,
+  unwrapAccountKeyWithPasskey,
   wipe,
 } from '@crypwt/crypto';
 import {
@@ -16,6 +17,7 @@ import {
   type Account,
   type ApiClient,
   type KeyRequest,
+  type PasskeyUnlock,
 } from '@crypwt/shared';
 import {
   createContext,
@@ -27,6 +29,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { getPasskey } from './passkey';
 
 /** Same origin: the Next.js proxy forwards `/api` to the API server. */
 export const api: ApiClient = createApiClient({ baseUrl: '/api' });
@@ -122,8 +125,11 @@ interface VaultContext {
   /** Agent-created shares this account has chosen to confirm by hand. */
   pendingShares: KeyRequest[];
   login(email: string, password: string, totpCode?: string): Promise<void>;
+  /** Signs in and unlocks with a passkey instead of the master password. */
+  loginWithPasskey(): Promise<void>;
   register(email: string, password: string, inviteToken?: string): Promise<string>;
   unlock(password: string): Promise<void>;
+  unlockWithPasskey(): Promise<void>;
   lock(): void;
   logout(): Promise<void>;
   sync(): Promise<void>;
@@ -202,7 +208,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     };
   }, [open]);
 
-  /** Opens the vault after the master password was entered, starting a new unlock window. */
+  /** Opens the vault after the master password (or a passkey) was used, starting a new unlock window. */
   const openWithPassword = useCallback(
     async (account: Account, vault: Vault) => {
       open(account, vault, await rememberUnlock(account, vault));
@@ -256,6 +262,42 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     },
     [openWithPassword],
   );
+
+  /** The passkey's PRF output opens its copy of the account key; it never leaves the browser. */
+  const openWithPasskey = useCallback(
+    async (account: Account, prf: Uint8Array, unlock: PasskeyUnlock) => {
+      let accountKey: Uint8Array;
+      try {
+        accountKey = unwrapAccountKeyWithPasskey(
+          prf,
+          unlock.wrappedAccountKey,
+          unlock.credentialId,
+        );
+      } catch {
+        throw new Error(
+          'This passkey could not unlock your vault. Use your master password, then remove and re-add the passkey in Settings.',
+        );
+      } finally {
+        wipe(prf);
+      }
+      await openWithPassword(account, Vault.fromAccountKey(api, account, accountKey));
+    },
+    [openWithPassword],
+  );
+
+  const loginWithPasskey = useCallback(async () => {
+    const options = await api.auth.passkeyOptions();
+    const { credential, prf } = await getPasskey(options);
+    const { account, passkey } = await api.auth.passkeyLogin(options.challengeId, credential);
+    await openWithPasskey(account, prf, passkey);
+  }, [openWithPasskey]);
+
+  const unlockWithPasskey = useCallback(async () => {
+    const options = await api.account.passkeyUnlockOptions();
+    const { credential, prf } = await getPasskey(options);
+    const passkey = await api.account.passkeyUnlock(options.challengeId, credential);
+    await openWithPasskey(await api.account.get(), prf, passkey);
+  }, [openWithPasskey]);
 
   const lock = useCallback(() => {
     const current = stateRef.current;
@@ -331,8 +373,10 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       state,
       pendingShares,
       login,
+      loginWithPasskey,
       register,
       unlock,
+      unlockWithPasskey,
       lock,
       logout,
       sync,
@@ -344,8 +388,10 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       state,
       pendingShares,
       login,
+      loginWithPasskey,
       register,
       unlock,
+      unlockWithPasskey,
       lock,
       logout,
       sync,
