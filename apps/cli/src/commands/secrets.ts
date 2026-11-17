@@ -34,6 +34,9 @@ import {
 } from '../prompt';
 import { findProject, findSecret, openApi, openVault } from '../session';
 
+/** `--expires` values for share links, in hours. */
+const SHARE_EXPIRY: Record<string, 1 | 24 | 168> = { '1h': 1, '1d': 24, '7d': 168 };
+
 const collect = (value: string, previous: string[] = []) => [...previous, value];
 
 function splitPair(pair: string, flag: string): [string, string] {
@@ -273,6 +276,26 @@ export function registerSecretCommands(program: Command): void {
           ]),
           ['VERSION', 'CREATED (UTC)', 'BY'],
         ),
+      );
+    });
+
+  secret
+    .command('share <label>')
+    .description('print a one-time link that reveals the secret once, to anyone who has it')
+    .option('-e, --expires <time>', '1h | 1d | 7d', '1d')
+    .action(async (label: string, opts: { expires: string }) => {
+      const hours = SHARE_EXPIRY[opts.expires];
+      if (!hours)
+        throw new CliError(`--expires must be one of: ${Object.keys(SHARE_EXPIRY).join(', ')}`);
+      const vault = await openVault();
+      const project = await findProject(vault.api, projectOf());
+      const meta = await findSecret(vault.api, project, label);
+      const { link, expiresAt } = await vault.shareSecret(project, meta.id, hours);
+      // The link alone goes to stdout, so it can be piped; advice goes to stderr.
+      out(link);
+      info(
+        `Works once, until ${new Date(expiresAt).toLocaleString()}. Send it privately. ` +
+          'The key is after the #; the server never sees it.',
       );
     });
 
