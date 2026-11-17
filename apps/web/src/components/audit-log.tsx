@@ -153,6 +153,8 @@ function AuditRows({
               <FilterLink onClick={() => onFilter({ user: entry.actorId! })}>
                 {entry.actorEmail}
               </FilterLink>
+            ) : entry.via === 'link' ? (
+              'someone with the link'
             ) : (
               'deleted user'
             )}{' '}

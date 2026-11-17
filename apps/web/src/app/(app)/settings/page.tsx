@@ -15,6 +15,7 @@ import {
   type ApiTokenInfo,
   type PasskeyInfo,
   type SessionInfo,
+  type ShareLinkInfo,
 } from '@crypwt/shared';
 import QRCode from 'qrcode';
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
@@ -614,6 +615,52 @@ function AgentSection() {
   );
 }
 
+function SharedLinksSection() {
+  const { error, run } = useAction();
+  const [shares, setShares] = useState<ShareLinkInfo[]>();
+  const load = useCallback(() => api.shares.mine().then((r) => setShares(r.shares)), []);
+  useEffect(() => void load(), [load]);
+
+  return (
+    <Section title="Shared links">
+      <Muted>
+        One-time links you created and nobody has opened yet. Revoke one if it went to the wrong
+        person. Create links from a secret&apos;s Share link button.
+      </Muted>
+      {shares && shares.length === 0 && <Muted>No active links.</Muted>}
+      {shares && shares.length > 0 && (
+        <Panel className="divide-y divide-line">
+          {shares.map((share) => (
+            <Row key={share.id}>
+              <span className="min-w-0">
+                <span className="block truncate">
+                  {share.label} <span className="text-muted">in {share.projectName}</span>
+                </span>
+                <span className="block text-[12px] text-faint">
+                  expires {new Date(share.expiresAt).toLocaleString()}
+                </span>
+              </span>
+              <Button
+                variant="ghost"
+                className="hover:text-danger"
+                onClick={() =>
+                  void run(async () => {
+                    await api.shares.revoke(share.id);
+                    await load();
+                  })
+                }
+              >
+                Revoke
+              </Button>
+            </Row>
+          ))}
+        </Panel>
+      )}
+      <ErrorText>{error}</ErrorText>
+    </Section>
+  );
+}
+
 function SessionsSection() {
   const { error, run } = useAction();
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
@@ -712,6 +759,7 @@ export default function SettingsPage() {
       <PasswordSection />
       <PasskeysSection />
       <TwoFactorSection />
+      <SharedLinksSection />
       <AgentSection />
       <SessionsSection />
       {account.isAdmin && <InstanceSection />}

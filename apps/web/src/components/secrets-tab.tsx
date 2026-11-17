@@ -24,6 +24,7 @@ import {
   SecretTypeIcon,
 } from './icons';
 import { SecretEditor } from './secret-editor';
+import { ShareLinkDialog } from './share-dialog';
 import {
   Badge,
   Button,
@@ -96,7 +97,7 @@ function SshKeyPanel({ fields }: { fields: Record<string, string> }) {
 }
 
 /** Copies every variable at once, as a .env file that parses back to the same values. */
-function EnvCopyBar({ fields }: { fields: Record<string, string> }) {
+export function EnvCopyBar({ fields }: { fields: Record<string, string> }) {
   const count = Object.keys(fields).length;
   const file = useMemo(() => formatDotenv(fields), [fields]);
   return (
@@ -155,6 +156,7 @@ function SecretDetail({
   const confirm = useConfirm();
   const [secret, setSecret] = useState<DecryptedSecret>();
   const [editing, setEditing] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -239,17 +241,28 @@ function SecretDetail({
         <span className="text-[12px] text-faint">
           Version {secret.version} · updated {new Date(secret.updatedAt).toLocaleDateString()}
         </span>
-        {canWrite && (
-          <div className="flex gap-4">
-            <Button variant="ghost" onClick={() => setEditing(true)}>
-              Edit
-            </Button>
-            <Button variant="ghost" className="hover:text-danger" onClick={() => void remove()}>
-              Delete
-            </Button>
-          </div>
-        )}
+        <div className="flex gap-4">
+          <Button variant="ghost" onClick={() => setSharing(true)}>
+            Share link
+          </Button>
+          {canWrite && (
+            <>
+              <Button variant="ghost" onClick={() => setEditing(true)}>
+                Edit
+              </Button>
+              <Button variant="ghost" className="hover:text-danger" onClick={() => void remove()}>
+                Delete
+              </Button>
+            </>
+          )}
+        </div>
       </div>
+      <ShareLinkDialog
+        project={project}
+        secret={meta}
+        open={sharing}
+        onClose={() => setSharing(false)}
+      />
     </div>
   );
 }
