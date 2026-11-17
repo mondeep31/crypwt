@@ -36,6 +36,13 @@ export interface MaintenanceResult {
   /** Agent-created shares held back because the account requires confirmation. */
   awaitingConfirmation: KeyRequest[];
   rotated: Project[];
+  /** Work that failed this round (e.g. a race with another client); retried next time. */
+  failed: {
+    projectId: string;
+    projectName: string;
+    action: 'rotate' | 'handover';
+    error: string;
+  }[];
 }
 
 /**
@@ -173,11 +180,12 @@ export class Vault {
   /** Hands the project key to members whose access was granted but not yet keyed. */
   async fulfilKeyRequests(
     confirm?: (request: KeyRequest) => Promise<boolean>,
-  ): Promise<Pick<MaintenanceResult, 'fulfilled' | 'awaitingConfirmation'>> {
+  ): Promise<Pick<MaintenanceResult, 'fulfilled' | 'awaitingConfirmation' | 'failed'>> {
     const { requests } = await this.api.members.keyRequests();
     const fulfilled: KeyRequest[] = [];
     const awaitingConfirmation: KeyRequest[] = [];
-    if (requests.length === 0) return { fulfilled, awaitingConfirmation };
+    const failed: MaintenanceResult['failed'] = [];
+    if (requests.length === 0) return { fulfilled, awaitingConfirmation, failed };
 
     const { projects } = await this.api.projects.list();
     for (const request of requests) {
@@ -189,16 +197,26 @@ export class Vault {
           continue;
         }
       }
-      const wrapped = wrapProjectKey(
-        request.publicKey,
-        this.projectKey(project),
-        project.id,
-        project.keyVersion,
-      );
-      await this.api.members.fulfilKey(project.id, request.userId, wrapped, project.keyVersion);
-      fulfilled.push(request);
+      // One failed handover (say, the grant was revoked meanwhile) must not hold up the rest.
+      try {
+        const wrapped = wrapProjectKey(
+          request.publicKey,
+          this.projectKey(project),
+          project.id,
+          project.keyVersion,
+        );
+        await this.api.members.fulfilKey(project.id, request.userId, wrapped, project.keyVersion);
+        fulfilled.push(request);
+      } catch (error) {
+        failed.push({
+          projectId: project.id,
+          projectName: project.name,
+          action: 'handover',
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
-    return { fulfilled, awaitingConfirmation };
+    return { fulfilled, awaitingConfirmation, failed };
   }
 
   /**
@@ -232,14 +250,27 @@ export class Vault {
   /** Background duties every client runs after unlocking. */
   async maintain(confirm?: (request: KeyRequest) => Promise<boolean>): Promise<MaintenanceResult> {
     const rotated: Project[] = [];
+    const failed: MaintenanceResult['failed'] = [];
     const { projects } = await this.api.projects.list();
     for (const project of projects) {
       // Rotation needs the current key, so only project owners holding it can do it.
       if (project.needsRotation && project.status === 'active' && project.role === 'owner') {
-        rotated.push(await this.rotateProject(project));
+        // Another owner's client may be rotating at the same time; that one wins and
+        // this project is skipped, rather than stopping every other project's upkeep.
+        try {
+          rotated.push(await this.rotateProject(project));
+        } catch (error) {
+          failed.push({
+            projectId: project.id,
+            projectName: project.name,
+            action: 'rotate',
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
       }
     }
-    return { ...(await this.fulfilKeyRequests(confirm)), rotated };
+    const handover = await this.fulfilKeyRequests(confirm);
+    return { ...handover, rotated, failed: [...failed, ...handover.failed] };
   }
 }
 

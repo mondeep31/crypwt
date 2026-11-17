@@ -125,9 +125,20 @@ export function registerProjectCommands(program: Command): void {
         role: opts.role as AssignableRole,
       });
       if (result.outcome === 'shared') {
-        // This client holds the key, so the handover happens right away.
-        await vault.fulfilKeyRequests(async () => true);
-        info(`Shared "${found.name}" with ${result.email} as ${result.role}.`);
+        // This client holds the key, so the handover happens right away. Only this grant is
+        // confirmed here: agent shares elsewhere still wait for their own confirmation.
+        const { fulfilled } = await vault.fulfilKeyRequests(
+          async (request) => request.projectId === found.id && request.email === result.email,
+        );
+        const keyed = fulfilled.some(
+          (request) => request.projectId === found.id && request.email === result.email,
+        );
+        info(
+          keyed
+            ? `Shared "${found.name}" with ${result.email} as ${result.role}.`
+            : `Shared "${found.name}" with ${result.email} as ${result.role}. ` +
+                'They can read it once a project owner hands over the key.',
+        );
       } else if (result.emailed) {
         info(`${result.email} has no account yet. An invite was emailed.`);
       } else {

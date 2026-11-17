@@ -61,6 +61,11 @@ async function runMaintenance(vault: Vault): Promise<void> {
     for (const request of result.fulfilled) {
       info(`gave ${request.email} the key to "${request.projectName}"`);
     }
+    for (const failure of result.failed) {
+      info(
+        `warning: could not ${failure.action === 'rotate' ? 'rotate the key of' : 'hand over the key to'} "${failure.projectName}" (${failure.error}); will retry`,
+      );
+    }
     if (result.awaitingConfirmation.length > 0 && !interactive()) {
       info(
         `${result.awaitingConfirmation.length} agent share(s) await confirmation, run: crypwt sync`,
