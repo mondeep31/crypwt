@@ -2,6 +2,7 @@
 
 import { parseTotp, totp, totpSecondsRemaining } from '@crypwt/crypto';
 import {
+  formatDotenv,
   isSensitive,
   roleAtLeast,
   secretType,
@@ -90,6 +91,20 @@ function SshKeyPanel({ fields }: { fields: Record<string, string> }) {
         </div>
       )}
       {summary.warning && <p className="text-[12px] text-warn">{summary.warning}</p>}
+    </div>
+  );
+}
+
+/** Copies every variable at once, as a .env file that parses back to the same values. */
+function EnvCopyBar({ fields }: { fields: Record<string, string> }) {
+  const count = Object.keys(fields).length;
+  const file = useMemo(() => formatDotenv(fields), [fields]);
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-md border border-line bg-bg px-3 py-2">
+      <span className="text-[12px] text-muted">
+        {count} {count === 1 ? 'variable' : 'variables'}
+      </span>
+      <CopyButton value={file} label="Copy .env" />
     </div>
   );
 }
@@ -206,6 +221,7 @@ function SecretDetail({
         <TotpCode seed={secret.payload.fields.seed} />
       )}
       {secret.type === 'ssh_key' && <SshKeyPanel fields={secret.payload.fields} />}
+      {secret.type === 'env' && <EnvCopyBar fields={secret.payload.fields} />}
       <dl className="space-y-3">
         {Object.entries(secret.payload.fields).map(([key, value]) => (
           <div key={key} className="grid items-start gap-1 sm:grid-cols-[140px_1fr]">
