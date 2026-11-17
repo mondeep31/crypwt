@@ -58,9 +58,9 @@ Org owners manage projects but **cannot decrypt** one unless they are also a mem
 | Read the project activity log           |   ✓   |        |        |
 | Hand the key to new members, rotate key |   ✓   |        |        |
 
-- A project can have several owners and must always keep at least one. Neither the last owner's removal nor their demotion is allowed.
+- A project can have several owners and must always keep at least one **who holds its key**. An owner still waiting for the key does not count, because only a keyed owner can hand the key over or replace it. The last keyed owner can be neither removed nor demoted.
 - The same rule holds for organizations: there is always at least one org owner.
-- Anyone can leave a project or org, except its last owner.
+- Anyone can leave a project or org, except its last owner. The dashboard disables **Leave** for them and says what to do instead: make someone else owner (and, for a project, wait until they hold the key), or delete the project or the org.
 
 ## Dashboard
 
@@ -143,7 +143,7 @@ Org invites work the same way: an org owner adds an email as `owner` or `member`
 ## Removing people and key rotation
 
 - Removing someone from a project, or someone leaving, flags the project. The next project owner client replaces the project key and re-encrypts every stored version, all in one transaction.
-- Removing someone from an **organization** also removes them from every project in it, and flags each project they held a key for. It is refused while they are the only owner of a project there; make someone else owner first.
+- Removing someone from an **organization** also removes them from every project in it, and flags each project they held a key for. It is refused while they are the only keyed owner of a project there; make someone else owner first, or delete that project.
 - Rotation stops a removed member from decrypting anything new. They may have kept what they saw, so change any secret they had access to.
 
 ## CLI
@@ -216,8 +216,8 @@ The server instructions tell the agent to share or revoke only when you have ask
 
 Every write and every secret read is recorded with actor, channel (`web`, `cli`, `mcp`), target and IP.
 
-- **Project activity** (project owners, org owners): the project's own events. They are deleted along with the project.
-- **Org activity** (org owners): org events plus events from all of its projects, including `project.delete`, which stays after the project is gone.
+- **Project activity** (project owners, org owners): the project's own events.
+- **Org activity** (org owners): org events plus events from all of its projects. A deleted project's events stay here, still showing its name, next to its `project.delete` entry.
 
 Recorded actions include `org.create`, `org.member_add`, `org.member_remove`, `org.member_role`, `org.invite`, `project.create`, `project.update`, `project.delete`, `member.share`, `member.invite`, `member.remove`, `member.role`, `member.key_handover`, `project.rotate_key`, `secret.create`, `secret.update`, `secret.rename`, `secret.read`, `secret.read_many` and `secret.delete`.
 

@@ -19,7 +19,7 @@ organization   owner · member
 - **Org owners** manage every project in their org: create, rename and delete projects, add and remove project members, and read the org activity log. They **cannot read secrets** of a project unless they are also a member of it, because project keys are sealed only to project members.
 - **Org members** can create projects (becoming their owner) and see the projects they are added to.
 - **Project owners** read, write and manage members; **editors** read and write; **viewers** read.
-- Orgs and projects always keep at least one owner. Sharing a project with someone also adds them to its org.
+- Orgs always keep at least one owner, and projects at least one owner holding the key. Sharing a project with someone also adds them to its org.
 
 See the [guide](docs/guide.md#roles-and-permissions) for the full permission table.
 
