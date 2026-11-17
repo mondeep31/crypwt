@@ -1,5 +1,6 @@
 import type {
   AddPasskeyRequest,
+  CreateShareRequest,
   ChangePasswordRequest,
   PasskeyAssertionJSON,
   CreateOrgRequest,
@@ -31,6 +32,9 @@ import type {
   PasskeyLoginResponse,
   PasskeyRegistrationOptions,
   PasskeyUnlock,
+  ShareLinkCreated,
+  ShareLinkInfo,
+  ShareLinkStatus,
   KeyRequest,
   MembersResponse,
   Org,
@@ -230,6 +234,16 @@ export function createApiClient(options: ApiClientOptions) {
           keyVersion,
         }),
       keyRequests: () => get<{ requests: KeyRequest[] }>('/v1/key-requests'),
+    },
+    shares: {
+      create: (projectId: string, body: CreateShareRequest) =>
+        post<ShareLinkCreated>(`${p(projectId)}/shares`, body),
+      mine: () => get<{ shares: ShareLinkInfo[] }>('/v1/shares'),
+      revoke: (id: string) => request<void>('DELETE', `/v1/shares/${id}`),
+      /** Public: whether a link can still be opened. Does not use it up. */
+      status: (id: string) => get<ShareLinkStatus>(`/v1/shares/${id}/status`),
+      /** Public: returns the content once and deletes it. */
+      open: (id: string) => post<{ ciphertext: string }>(`/v1/shares/${id}/open`, {}),
     },
     secrets: {
       list: (projectId: string) => get<{ secrets: SecretMeta[] }>(`${p(projectId)}/secrets`),

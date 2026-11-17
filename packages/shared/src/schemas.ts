@@ -161,6 +161,15 @@ export const passkeyLoginRequest = passkeyAssertionRequest.extend({
   client: z.literal('web').default('web'),
 });
 
+/** How long a one-time link stays openable: an hour, a day or a week. */
+export const SHARE_EXPIRY_HOURS = [1, 24, 168] as const;
+export const createShareRequest = z.object({
+  id: idSchema,
+  secretId: idSchema,
+  ciphertext: ciphertextSchema,
+  expiresInHours: z.union(SHARE_EXPIRY_HOURS.map((h) => z.literal(h))),
+});
+
 export const createOrgRequest = z.object({ name: nameSchema });
 export const updateOrgRequest = z.object({ name: nameSchema });
 export const orgMemberRequest = z.object({ email: emailSchema, role: orgRoleSchema });
@@ -253,3 +262,4 @@ export type CreateTokenRequest = z.infer<typeof createTokenRequest>;
 export type PasskeyRegistrationJSON = z.input<typeof passkeyRegistrationSchema>;
 export type PasskeyAssertionJSON = z.input<typeof passkeyAssertionSchema>;
 export type AddPasskeyRequest = z.input<typeof addPasskeyRequest>;
+export type CreateShareRequest = z.infer<typeof createShareRequest>;

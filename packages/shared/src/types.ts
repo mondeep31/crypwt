@@ -90,6 +90,29 @@ export interface PasskeyLoginResponse extends AuthResponse {
   passkey: PasskeyUnlock;
 }
 
+/** An active one-time link, as its creator sees it. */
+export interface ShareLinkInfo {
+  id: string;
+  projectId: string;
+  projectName: string;
+  secretId: string;
+  label: string;
+  expiresAt: string;
+  createdAt: string;
+}
+
+export interface ShareLinkCreated {
+  info: ShareLinkInfo;
+  /** The link without its key; the client appends `#<key>`, which the server never sees. */
+  url: string;
+}
+
+/** What anyone holding a link may learn before opening it. */
+export interface ShareLinkStatus {
+  expiresAt: string;
+  sharedBy: string | null;
+}
+
 export interface SessionInfo {
   id: string;
   kind: 'web' | 'cli';

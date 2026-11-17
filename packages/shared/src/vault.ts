@@ -16,6 +16,8 @@ import {
   validatePayload,
   type SecretPayload,
 } from './secret-types';
+import type { CreateShareRequest } from './schemas';
+import { sealShare } from './share';
 import type { Account, KeyRequest, Project, SecretMeta, SecretWithValue } from './types';
 
 export class PendingKeyError extends Error {
@@ -175,6 +177,26 @@ export class Vault {
       };
     }
     return this.api.secrets.update(project.id, secret.id, { label: changes.label, value });
+  }
+
+  /**
+   * Creates a one-time link to the current version of a secret. The returned link holds
+   * its key after the `#`; the server stores only what that key encrypts.
+   */
+  async shareSecret(
+    project: Project,
+    secretId: string,
+    expiresInHours: CreateShareRequest['expiresInHours'],
+  ): Promise<{ link: string; expiresAt: string }> {
+    const secret = await this.readSecret(project, secretId);
+    const sealed = sealShare({ label: secret.label, type: secret.type, payload: secret.payload });
+    const created = await this.api.shares.create(project.id, {
+      id: sealed.id,
+      secretId,
+      ciphertext: sealed.ciphertext,
+      expiresInHours,
+    });
+    return { link: `${created.url}#${sealed.key}`, expiresAt: created.info.expiresAt };
   }
 
   /** Hands the project key to members whose access was granted but not yet keyed. */
