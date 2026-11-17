@@ -403,7 +403,8 @@ export function RevealOnce({ title, value, note }: { title: string; value: strin
         <p className="text-[13px] font-semibold">{title}</p>
         <CopyButton value={value} />
       </div>
-      <code className="block break-all rounded-md border border-line bg-bg p-3 font-mono text-[12px]">
+      {/* pre-wrap keeps multi-line values (recovery codes) one per line. */}
+      <code className="block whitespace-pre-wrap break-all rounded-md border border-line bg-bg p-3 font-mono text-[12px]">
         {value}
       </code>
       <Muted>{note}</Muted>

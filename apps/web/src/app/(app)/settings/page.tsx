@@ -78,6 +78,7 @@ function PasswordSection() {
   const { busy, error, run } = useAction();
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
+  const [repeat, setRepeat] = useState('');
   const [done, setDone] = useState(false);
   const [recoveryKey, setRecoveryKey] = useState('');
   const [asking, setAsking] = useState(false);
@@ -88,14 +89,18 @@ function PasswordSection() {
 
   const change = (event: FormEvent) => {
     event.preventDefault();
+    setDone(false);
     void run(async () => {
       if (next.length < MIN_PASSWORD_LENGTH)
         throw new Error(`Use at least ${MIN_PASSWORD_LENGTH} characters.`);
+      // A typo here would lock the account until the recovery key is used.
+      if (next !== repeat) throw new Error('New passwords do not match.');
       const enrolled = await enrollPassword(vault.exportAccountKey(), next);
       await api.account.changePassword({ currentAuthKey: await authKeyFor(current), ...enrolled });
       setAccount(await api.account.get());
       setCurrent('');
       setNext('');
+      setRepeat('');
       setDone(true);
     });
   };
@@ -116,7 +121,7 @@ function PasswordSection() {
 
   return (
     <Section title="Master password">
-      <form onSubmit={change} className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+      <form onSubmit={change} className="grid gap-3 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-end">
         <Field label="Current">
           <Input
             type="password"
@@ -133,6 +138,15 @@ function PasswordSection() {
             required
             value={next}
             onChange={(e) => setNext(e.target.value)}
+          />
+        </Field>
+        <Field label="Repeat new">
+          <Input
+            type="password"
+            autoComplete="new-password"
+            required
+            value={repeat}
+            onChange={(e) => setRepeat(e.target.value)}
           />
         </Field>
         <Button type="submit" busy={busy}>
@@ -154,7 +168,7 @@ function PasswordSection() {
         </Button>
       )}
       {asking && (
-        <form onSubmit={newRecoveryKey} className="flex gap-2">
+        <form onSubmit={newRecoveryKey} className="flex flex-wrap gap-2 sm:flex-nowrap">
           <Input
             type="password"
             autoComplete="current-password"
@@ -166,6 +180,16 @@ function PasswordSection() {
           />
           <Button type="submit" busy={busy}>
             Issue key
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => {
+              setAsking(false);
+              setConfirmPassword('');
+            }}
+          >
+            Cancel
           </Button>
         </form>
       )}
@@ -183,8 +207,16 @@ function TwoFactorSection() {
   const [disabling, setDisabling] = useState(false);
   const [password, setPassword] = useState('');
 
+  const cancel = () => {
+    setSetup(undefined);
+    setDisabling(false);
+    setCode('');
+    setPassword('');
+  };
+
   const start = () =>
     run(async () => {
+      setCode('');
       const { secret, uri } = await api.account.totpSetup();
       setSetup({ secret, qr: await QRCode.toDataURL(uri, { margin: 1, width: 168 }) });
     });
@@ -217,7 +249,16 @@ function TwoFactorSection() {
       title="Two-factor login"
       action={
         account.totpEnabled
-          ? !disabling && <Button onClick={() => setDisabling(true)}>Turn off</Button>
+          ? !disabling && (
+              <Button
+                onClick={() => {
+                  setCode('');
+                  setDisabling(true);
+                }}
+              >
+                Turn off
+              </Button>
+            )
           : !setup && (
               <Button onClick={() => void start()} busy={busy}>
                 Turn on
@@ -229,7 +270,7 @@ function TwoFactorSection() {
         {account.totpEnabled ? 'A code from your authenticator is required at login.' : 'Off.'}
       </Muted>
       {disabling && (
-        <form onSubmit={disable} className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+        <form onSubmit={disable} className="grid gap-2 sm:grid-cols-[1fr_1fr_auto_auto]">
           <Input
             type="password"
             autoComplete="current-password"
@@ -248,6 +289,9 @@ function TwoFactorSection() {
           />
           <Button type="submit" busy={busy}>
             Turn off
+          </Button>
+          <Button type="button" variant="ghost" onClick={cancel}>
+            Cancel
           </Button>
         </form>
       )}
@@ -274,9 +318,14 @@ function TwoFactorSection() {
                 onChange={(e) => setCode(e.target.value)}
               />
             </Field>
-            <Button variant="primary" type="submit" busy={busy}>
-              Confirm
-            </Button>
+            <div className="flex gap-2">
+              <Button variant="primary" type="submit" busy={busy}>
+                Confirm
+              </Button>
+              <Button type="button" variant="ghost" onClick={cancel}>
+                Cancel
+              </Button>
+            </div>
           </form>
         </Panel>
       )}
@@ -294,7 +343,7 @@ function TwoFactorSection() {
 
 function AgentSection() {
   const { account } = useUnlocked();
-  const { setAccount } = useVault();
+  const { setAccount, sync } = useVault();
   const { busy, error, run } = useAction();
   const [tokens, setTokens] = useState<ApiTokenInfo[]>([]);
   const [name, setName] = useState('');
@@ -334,11 +383,13 @@ function AgentSection() {
           <Button
             busy={busy}
             onClick={() =>
-              void run(async () =>
+              void run(async () => {
                 setAccount(
                   await api.account.update({ confirmAgentShares: !account.confirmAgentShares }),
-                ),
-              )
+                );
+                // Turning confirmation off releases held shares now, not at the next sync.
+                await sync();
+              })
             }
           >
             {account.confirmAgentShares ? 'On' : 'Off'}

@@ -6,6 +6,7 @@ import {
   canManageProject,
   type AssignableRole,
   type AuditEntry,
+  type Member,
   type MembersResponse,
   type Project,
 } from '@crypwt/shared';
@@ -46,25 +47,34 @@ export function MembersTab({ project, onChanged }: { project: Project; onChanged
   const [error, setError] = useState('');
 
   const canManage = canManageProject(project.role, project.orgRole);
-  // Only a member holding the key can hand it over or replace it.
-  const holdsKey = project.access === 'member' && project.status === 'active';
+  // Only a project owner holding the key can hand it over or replace it.
+  const canHandOver =
+    project.access === 'member' && project.status === 'active' && project.role === 'owner';
+  // A project keeps at least one owner who holds the key; that last one cannot leave or step down.
+  const keyedOwners =
+    data?.members.filter((m) => m.role === 'owner' && m.status === 'active').length ?? 0;
+  const isLastKeyedOwner = (member: Member) =>
+    member.role === 'owner' && member.status === 'active' && keyedOwners <= 1;
+  const LAST_OWNER_HINT = 'The last owner holding the key. Make someone else owner first.';
 
   const load = useCallback(() => {
     api.members.list(project.id).then(setData, (e) => setError(errorMessage(e)));
   }, [project.id]);
   useEffect(load, [load]);
 
-  async function run(action: () => Promise<void>) {
+  /** Runs an action and reloads the list, unless the action ended our access to it. */
+  async function run(action: () => Promise<void | 'gone'>) {
     setBusy(true);
     setError('');
     setNotice('');
+    let gone = false;
     try {
-      await action();
+      gone = (await action()) === 'gone';
     } catch (caught) {
       setError(errorMessage(caught));
     } finally {
       setBusy(false);
-      load();
+      if (!gone) load();
     }
   }
 
@@ -74,9 +84,16 @@ export function MembersTab({ project, onChanged }: { project: Project; onChanged
     void run(async () => {
       const result = await api.members.share(project.id, { email, role });
       if (result.outcome === 'shared') {
-        if (holdsKey) {
-          // This browser holds the key, so the recipient gets it right away.
-          await vault.fulfilKeyRequests(async () => true);
+        const keyed =
+          canHandOver &&
+          // This browser holds the key, so the recipient gets it right away. Only this grant
+          // is confirmed: agent shares elsewhere keep waiting for their own approval.
+          (
+            await vault.fulfilKeyRequests(
+              async (r) => r.projectId === project.id && r.email === result.email,
+            )
+          ).fulfilled.some((r) => r.projectId === project.id && r.email === result.email);
+        if (keyed) {
           setNotice(`${result.email} now has access as ${result.role}.`);
         } else {
           setNotice(
@@ -112,8 +129,11 @@ export function MembersTab({ project, onChanged }: { project: Project; onChanged
     if (!ok) return;
     void run(async () => {
       await api.members.remove(project.id, userId);
-      if (leaving) return onChanged();
-      if (holdsKey && project.role === 'owner') {
+      if (leaving) {
+        onChanged();
+        return 'gone';
+      }
+      if (canHandOver) {
         // Replaces the project key so the removed member's copy opens nothing new.
         await vault.maintain();
         setNotice(
@@ -165,10 +185,14 @@ export function MembersTab({ project, onChanged }: { project: Project; onChanged
           </form>
         </Panel>
       )}
-      {canManage && !holdsKey && (
+      {canManage && !canHandOver && (
         <Callout>
-          You are not a member of this project, so you cannot hand over its key. People you add get
-          access once one of its owners is next online.
+          {project.access !== 'member'
+            ? 'You are not a member of this project, so you cannot hand over its key.'
+            : project.status !== 'active'
+              ? 'You do not hold the key to this project yet, so you cannot hand it over.'
+              : 'Only project owners can hand over the key.'}{' '}
+          People you add get access once one of its owners is next online.
         </Callout>
       )}
       <ErrorText>{error}</ErrorText>
@@ -181,10 +205,19 @@ export function MembersTab({ project, onChanged }: { project: Project; onChanged
         />
       )}
 
+      {data?.members.some((m) => m.userId === account.id && isLastKeyedOwner(m)) && (
+        <Muted>
+          You are the only owner holding this project&apos;s key, so you cannot leave it yet.{' '}
+          {data.members.length > 1
+            ? 'Make another member owner first, and leave once they hold the key.'
+            : 'Share it with someone as owner first, or delete the project in Settings.'}
+        </Muted>
+      )}
       {data && (
         <Panel className="divide-y divide-line">
           {data.members.map((member) => {
             const self = member.userId === account.id;
+            const lastOwner = isLastKeyedOwner(member);
             return (
               <div
                 key={member.userId}
@@ -210,7 +243,8 @@ export function MembersTab({ project, onChanged }: { project: Project; onChanged
                       aria-label={`Role of ${member.email}`}
                       className="h-8 w-28 text-[13px]"
                       value={member.role}
-                      disabled={busy}
+                      disabled={busy || lastOwner}
+                      title={lastOwner ? LAST_OWNER_HINT : undefined}
                       onChange={(e) =>
                         changeRole(member.userId, member.email, e.target.value as AssignableRole)
                       }
@@ -230,7 +264,12 @@ export function MembersTab({ project, onChanged }: { project: Project; onChanged
                     <Button
                       variant="ghost"
                       className="hover:text-danger"
-                      disabled={busy}
+                      disabled={busy || lastOwner}
+                      title={
+                        lastOwner
+                          ? `${LAST_OWNER_HINT}${self ? ' Or delete the project in Settings.' : ''}`
+                          : undefined
+                      }
                       onClick={() => void remove(member.userId, member.email)}
                     >
                       {self ? 'Leave' : 'Remove'}
@@ -248,7 +287,13 @@ export function MembersTab({ project, onChanged }: { project: Project; onChanged
                 </span>
                 <p className="flex min-w-0 items-center gap-2 text-muted">
                   <span className="truncate">{invite.email}</span>
-                  <Badge>invited</Badge>
+                  {new Date(invite.expiresAt).getTime() <= Date.now() ? (
+                    <Badge tone="warn" title="The link no longer works. Cancel and share again.">
+                      expired
+                    </Badge>
+                  ) : (
+                    <Badge>invited</Badge>
+                  )}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-3 text-[13px] text-muted">

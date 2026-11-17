@@ -96,6 +96,7 @@ export function OrgProvider({ children }: { children: ReactNode }) {
       const { projects: list } = await api.projects.list(orgId);
       setProjects(list);
       setProjectsOrg(orgId);
+      setError('');
     } catch (caught) {
       setError(errorMessage(caught));
     }

@@ -17,6 +17,7 @@ export default function RecoverPage() {
   const [email, setEmail] = useState('');
   const [recoveryKey, setRecoveryKey] = useState('');
   const [password, setPassword] = useState('');
+  const [repeat, setRepeat] = useState('');
   const [replacement, setReplacement] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -26,6 +27,7 @@ export default function RecoverPage() {
     setError('');
     if (password.length < MIN_PASSWORD_LENGTH)
       return setError(`Use at least ${MIN_PASSWORD_LENGTH} characters.`);
+    if (password !== repeat) return setError('Passwords do not match.');
     setBusy(true);
     try {
       let keys;
@@ -100,6 +102,15 @@ export default function RecoverPage() {
           required
           value={password}
           onChange={(e) => setPassword(e.target.value)}
+        />
+      </Field>
+      <Field label="Repeat new password">
+        <Input
+          type="password"
+          autoComplete="new-password"
+          required
+          value={repeat}
+          onChange={(e) => setRepeat(e.target.value)}
         />
       </Field>
       <ErrorText>{error}</ErrorText>

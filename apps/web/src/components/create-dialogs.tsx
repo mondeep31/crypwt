@@ -15,6 +15,13 @@ export function NewOrgDialog({ open, onClose }: { open: boolean; onClose: () => 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  /** Reopening the dialog starts clean rather than showing the last attempt. */
+  const close = () => {
+    setName('');
+    setError('');
+    onClose();
+  };
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
@@ -22,8 +29,7 @@ export function NewOrgDialog({ open, onClose }: { open: boolean; onClose: () => 
     try {
       const org = await api.orgs.create({ name: name.trim() });
       await refresh();
-      setName('');
-      onClose();
+      close();
       router.push(orgPath(org.id));
     } catch (caught) {
       setError(errorMessage(caught));
@@ -35,7 +41,7 @@ export function NewOrgDialog({ open, onClose }: { open: boolean; onClose: () => 
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={close}
       title="New organization"
       description="Organizations group projects. You will be its owner."
     >
@@ -52,7 +58,7 @@ export function NewOrgDialog({ open, onClose }: { open: boolean; onClose: () => 
         </Field>
         <ErrorText>{error}</ErrorText>
         <div className="flex justify-end gap-2">
-          <Button type="button" onClick={onClose}>
+          <Button type="button" onClick={close}>
             Cancel
           </Button>
           <Button variant="primary" type="submit" busy={busy}>
@@ -81,6 +87,14 @@ export function NewProjectDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  /** Reopening the dialog starts clean rather than showing the last attempt. */
+  const close = () => {
+    setName('');
+    setDescription('');
+    setError('');
+    onClose();
+  };
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
@@ -88,9 +102,7 @@ export function NewProjectDialog({
     try {
       const project = await vault.createProject(org.id, name.trim(), description.trim());
       await refresh();
-      setName('');
-      setDescription('');
-      onClose();
+      close();
       router.push(projectPath(project));
     } catch (caught) {
       setError(errorMessage(caught));
@@ -102,7 +114,7 @@ export function NewProjectDialog({
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={close}
       title="New project"
       description={
         <>
@@ -132,7 +144,7 @@ export function NewProjectDialog({
         </Field>
         <ErrorText>{error}</ErrorText>
         <div className="flex justify-end gap-2">
-          <Button type="button" onClick={onClose}>
+          <Button type="button" onClick={close}>
             Cancel
           </Button>
           <Button variant="primary" type="submit" busy={busy}>

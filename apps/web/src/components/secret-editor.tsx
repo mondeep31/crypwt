@@ -3,6 +3,7 @@
 import { inspectPrivateKey, inspectPublicKey, parseTotp } from '@crypwt/crypto';
 import {
   formatDotenv,
+  normalizePayload,
   parseDotenv,
   SECRET_TYPES,
   secretType,
@@ -72,6 +73,18 @@ interface Row {
   value: string;
 }
 
+/** Same fields and notes, ignoring key order: saving it again would add an empty version. */
+function samePayload(type: string, a: SecretPayload, b: SecretPayload): boolean {
+  const canonical = (payload: SecretPayload) => {
+    const { fields, notes } = normalizePayload(type, payload);
+    return JSON.stringify([
+      Object.entries(fields).sort(([x], [y]) => x.localeCompare(y)),
+      notes ?? '',
+    ]);
+  };
+  return canonical(a) === canonical(b);
+}
+
 function randomPassword(length = 28): string {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#%^*-_=+';
   // Rejection sampling keeps the draw uniform over the alphabet.
@@ -117,6 +130,10 @@ export function SecretEditor({
     if (typeId === 'env') return { fields: parseDotenv(envText), notes: existing?.payload.notes };
     if (type.freeform) {
       const filled = rows.filter((row) => row.key.trim());
+      const names = filled.map((row) => row.key.trim());
+      const duplicate = names.find((name, index) => names.indexOf(name) !== index);
+      // A repeated name would silently keep only the last value.
+      if (duplicate) throw new Error(`The field "${duplicate}" appears twice.`);
       return {
         fields: Object.fromEntries(filled.map((row) => [row.key.trim(), row.value])),
         notes: existing?.payload.notes,
@@ -136,10 +153,14 @@ export function SecretEditor({
     try {
       const payload = buildPayload();
       if (existing) {
-        await vault.updateSecret(project, existing, {
-          label: label.trim() === existing.label ? undefined : label.trim(),
-          payload,
-        });
+        const newLabel = label.trim() === existing.label ? undefined : label.trim();
+        const newPayload = samePayload(existing.type, payload, existing.payload)
+          ? undefined
+          : payload;
+        // Nothing changed: no request, and no empty new version.
+        if (newLabel !== undefined || newPayload !== undefined) {
+          await vault.updateSecret(project, existing, { label: newLabel, payload: newPayload });
+        }
       } else {
         await vault.createSecret(project, { label: label.trim(), type: typeId, payload });
       }

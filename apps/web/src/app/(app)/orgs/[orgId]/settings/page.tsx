@@ -27,6 +27,8 @@ export default function OrgSettingsPage() {
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
   const isOwner = org.role === 'owner';
+  // An org keeps at least one owner, so its last owner cannot leave.
+  const lastOwner = isOwner && org.ownerCount <= 1;
 
   async function attempt(action: () => Promise<void>) {
     setError('');
@@ -59,8 +61,9 @@ export default function OrgSettingsPage() {
     if (!ok) return;
     await attempt(async () => {
       await api.orgs.removeMember(org.id, account.id);
-      await refresh();
+      // Navigate away first, so the page never renders an org we just left.
       router.replace('/projects');
+      await refresh();
     });
   }
 
@@ -75,8 +78,8 @@ export default function OrgSettingsPage() {
     if (!ok) return;
     await attempt(async () => {
       await api.orgs.remove(org.id);
-      await refresh();
       router.replace('/projects');
+      await refresh();
     });
   }
 
@@ -121,10 +124,16 @@ export default function OrgSettingsPage() {
             <div>
               <p className="font-semibold">Leave this organization</p>
               <Muted>
-                {isOwner ? 'Another owner must remain.' : 'You are removed from its projects too.'}
+                {!lastOwner
+                  ? 'You are removed from its projects too.'
+                  : org.memberCount > 1
+                    ? 'You are its only owner. Make another member owner first, on the Members page.'
+                    : org.projectCount > 0
+                      ? 'You are its only member. Add another owner, or delete its projects and then the organization.'
+                      : 'You are its only member. Add another owner, or delete the organization below.'}
               </Muted>
             </div>
-            <Button variant="danger" onClick={() => void leave()}>
+            <Button variant="danger" disabled={lastOwner} onClick={() => void leave()}>
               Leave
             </Button>
           </div>

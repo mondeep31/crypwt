@@ -12,7 +12,10 @@ function RegisterForm() {
   const router = useRouter();
   const params = useSearchParams();
   const invite = params.get('invite') ?? undefined;
-  const [email, setEmail] = useState(params.get('email') ?? '');
+  const invitedEmail = params.get('email');
+  const [email, setEmail] = useState(invitedEmail ?? '');
+  // An invite only works for the address it was sent to, so that address is fixed.
+  const emailLocked = Boolean(invite && invitedEmail);
   const [password, setPassword] = useState('');
   const [repeat, setRepeat] = useState('');
   const [mode, setMode] = useState<SignupMode>();
@@ -75,11 +78,12 @@ function RegisterForm() {
       <h1 className="text-xl font-semibold tracking-tight">Create account</h1>
       {mode === 'first_user' && <Muted>The first account administers this instance.</Muted>}
       {closed && <Muted>Registration is by invite. Open the link you were sent.</Muted>}
-      <Field label="Email">
+      <Field label="Email" hint={emailLocked ? 'from your invite' : undefined}>
         <Input
           type="email"
           autoComplete="username"
           required
+          readOnly={emailLocked}
           value={email}
           onChange={(e) => setEmail(e.target.value)}
         />

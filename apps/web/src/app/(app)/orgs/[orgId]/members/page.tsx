@@ -11,6 +11,7 @@ import {
   Callout,
   ErrorText,
   Input,
+  Muted,
   PageHeader,
   Panel,
   RevealOnce,
@@ -39,19 +40,25 @@ export default function OrgMembersPage() {
   }, [org.id]);
   useEffect(load, [load]);
 
-  async function run(action: () => Promise<void>) {
+  /** Runs an action and reloads the list, unless the action took us out of the org. */
+  async function run(action: () => Promise<void | 'gone'>) {
     setBusy(true);
     setError('');
     setNotice('');
+    let gone = false;
     try {
-      await action();
+      gone = (await action()) === 'gone';
     } catch (caught) {
       setError(errorMessage(caught));
     } finally {
       setBusy(false);
-      load();
+      if (!gone) load();
     }
   }
+
+  // An org keeps at least one owner, so the last one cannot leave or be demoted.
+  const owners = data?.members.filter((m) => m.role === 'owner').length ?? org.ownerCount;
+  const lastOwner = (role: OrgRole) => role === 'owner' && owners <= 1;
 
   const add = (event: FormEvent) => {
     event.preventDefault();
@@ -73,7 +80,7 @@ export default function OrgMembersPage() {
       title: leaving ? `Leave ${org.name}?` : `Remove ${memberEmail} from ${org.name}?`,
       body:
         projectCount > 0
-          ? `${leaving ? 'You' : 'They'} also lose access to ${projectCount} project(s) here. Their project keys are replaced, so change any secret ${leaving ? 'you' : 'they'} have seen.`
+          ? `${leaving ? 'You' : 'They'} also lose access to ${projectCount} ${projectCount === 1 ? 'project' : 'projects'} here. Those project keys are replaced, so change any secret ${leaving ? 'you have' : 'they have'} seen.`
           : undefined,
       confirmLabel: leaving ? 'Leave organization' : 'Remove',
       danger: true,
@@ -81,11 +88,13 @@ export default function OrgMembersPage() {
     if (!ok) return;
     void run(async () => {
       await api.orgs.removeMember(org.id, userId);
-      await refresh();
       if (leaving) {
+        // Navigate away first, so the page never renders an org we just left.
         router.replace('/projects');
-        return;
+        await refresh();
+        return 'gone';
       }
+      await refresh();
       // Replaces keys of projects this browser owns; others rotate when their owners are online.
       const { rotated } = await vault.maintain();
       setNotice(
@@ -148,10 +157,21 @@ export default function OrgMembersPage() {
         />
       )}
 
+      {isOwner && owners <= 1 && (
+        <Muted>
+          You are the only owner of {org.name}, so you cannot leave it.{' '}
+          {data && data.members.length > 1
+            ? 'Make another member owner first.'
+            : org.projectCount > 0
+              ? 'Add another owner, or delete its projects and then the organization.'
+              : 'Add another owner, or delete the organization in its settings.'}
+        </Muted>
+      )}
       {data && (
         <Panel className="divide-y divide-line">
           {data.members.map((member) => {
             const self = member.userId === account.id;
+            const last = lastOwner(member.role);
             return (
               <div
                 key={member.userId}
@@ -175,7 +195,8 @@ export default function OrgMembersPage() {
                       aria-label={`Role of ${member.email}`}
                       className="h-8 w-28 text-[13px]"
                       value={member.role}
-                      disabled={busy}
+                      disabled={busy || last}
+                      title={last ? 'The only owner. Make someone else owner first.' : undefined}
                       onChange={(e) =>
                         void run(async () => {
                           await api.orgs.setMemberRole(
@@ -202,7 +223,8 @@ export default function OrgMembersPage() {
                     <Button
                       variant="ghost"
                       className="hover:text-danger"
-                      disabled={busy}
+                      disabled={busy || last}
+                      title={last ? 'The only owner. Make someone else owner first.' : undefined}
                       onClick={() => void remove(member.userId, member.email, member.projectCount)}
                     >
                       {self ? 'Leave' : 'Remove'}
@@ -216,7 +238,13 @@ export default function OrgMembersPage() {
             <div key={invite.id} className="flex items-center justify-between gap-4 px-4 py-3">
               <p className="flex min-w-0 items-center gap-2 text-muted">
                 <span className="truncate">{invite.email}</span>
-                <Badge>invited</Badge>
+                {new Date(invite.expiresAt).getTime() <= Date.now() ? (
+                  <Badge tone="warn" title="The link no longer works. Cancel and add them again.">
+                    expired
+                  </Badge>
+                ) : (
+                  <Badge>invited</Badge>
+                )}
               </p>
               <div className="flex shrink-0 items-center gap-3 text-[13px] text-muted">
                 <Badge>{invite.role[0]!.toUpperCase() + invite.role.slice(1)}</Badge>

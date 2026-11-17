@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useRef,
   useState,
   type FormEvent,
@@ -30,6 +31,8 @@ export function Modal({
   width?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  // Several modals are mounted at once (sidebar, drawer, confirm), so ids must be unique.
+  const titleId = useId();
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
@@ -45,14 +48,14 @@ export function Modal({
         // A click on the backdrop lands on the dialog element itself.
         if (event.target === ref.current) onClose();
       }}
-      aria-labelledby="modal-title"
+      aria-labelledby={titleId}
       className={`m-auto w-[calc(100%-2rem)] ${width} rounded-xl border border-line-strong bg-surface p-0 text-fg shadow-2xl`}
     >
       {open && (
         <div className="p-5">
           <div className="mb-4 flex items-start justify-between gap-4">
             <div>
-              <h2 id="modal-title" className="text-[15px] font-semibold">
+              <h2 id={titleId} className="text-[15px] font-semibold">
                 {title}
               </h2>
               {description && <div className="mt-1 text-[13px] text-muted">{description}</div>}
