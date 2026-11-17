@@ -1,4 +1,5 @@
 import {
+  auditQuerySchema,
   createOrgRequest,
   orgMemberRequest,
   updateOrgMemberRequest,
@@ -6,7 +7,7 @@ import {
 } from '@crypwt/shared';
 import { Hono } from 'hono';
 import type { AppEnv, Deps } from '../context';
-import { idParam, parseBody } from '../lib/http';
+import { badRequest, idParam, parseBody } from '../lib/http';
 import { requireSession } from '../lib/sessions';
 import {
   addOrgMember,
@@ -16,6 +17,7 @@ import {
   listOrgMembers,
   listOrgs,
   orgAudit,
+  orgAuditFilters,
   removeOrgMember,
   renameOrg,
   revokeOrgInvite,
@@ -48,8 +50,14 @@ export function orgRoutes(deps: Deps) {
     return c.body(null, 204);
   });
 
-  app.get('/:orgId/audit', async (c) =>
-    c.json({ entries: await orgAudit(db, c.get('auth'), idParam(c, 'orgId')) }),
+  app.get('/:orgId/audit', async (c) => {
+    const query = auditQuerySchema.safeParse(c.req.query());
+    if (!query.success) throw badRequest(query.error.issues[0]?.message ?? 'invalid query');
+    return c.json(await orgAudit(db, c.get('auth'), idParam(c, 'orgId'), query.data));
+  });
+
+  app.get('/:orgId/audit/filters', async (c) =>
+    c.json(await orgAuditFilters(db, c.get('auth'), idParam(c, 'orgId'))),
   );
 
   app.get('/:orgId/members', async (c) =>

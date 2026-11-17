@@ -119,6 +119,17 @@ export const updateOrgRequest = z.object({ name: nameSchema });
 export const orgMemberRequest = z.object({ email: emailSchema, role: orgRoleSchema });
 export const updateOrgMemberRequest = z.object({ role: orgRoleSchema });
 
+/** Query string of an org's audit log. Values arrive as strings. */
+export const auditQuerySchema = z
+  .object({
+    projectId: idSchema.optional(),
+    projectName: z.string().min(1).max(80).optional(),
+    actorId: idSchema.optional(),
+    before: idSchema.optional(),
+    limit: z.coerce.number().int().min(1).max(200).optional(),
+  })
+  .refine((q) => !(q.projectId && q.projectName), 'pass projectId or projectName, not both');
+
 export const createProjectRequest = z.object({
   id: idSchema,
   orgId: idSchema,

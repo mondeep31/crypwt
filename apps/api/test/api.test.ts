@@ -395,7 +395,9 @@ describe('secrets', () => {
     const alice = await h.signUp('alice@example.com');
     const { project, secret } = await projectWithSecret(alice);
     await alice.vault.readSecret(project, secret.id);
-    const actions = (await alice.api.projects.audit(project.id)).entries.map((e) => e.action);
+    const actions = (
+      await alice.api.orgs.audit(project.orgId, { projectId: project.id })
+    ).entries.map((e) => e.action);
     expect(actions).toEqual(
       expect.arrayContaining(['project.create', 'secret.create', 'secret.read']),
     );
@@ -453,7 +455,7 @@ describe('authorization', () => {
       bob.api.secrets.remove(projectId, secretId),
       bob.api.members.share(projectId, { email: carol.email, role: 'viewer' }),
       bob.api.projects.update(projectId, { name: 'renamed' }),
-      bob.api.projects.audit(projectId),
+      bob.api.orgs.audit((await reload(alice, projectId)).orgId, { projectId }),
       bob.api.projects.rotationMaterial(projectId),
       bob.api.projects.remove(projectId),
     ];

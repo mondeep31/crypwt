@@ -1,12 +1,14 @@
 import type {
-  AuditEntry,
+  AuditFilters,
+  AuditPage,
+  AuditQuery,
   Org,
   OrgMember,
   OrgMembersResponse,
   OrgRole,
   OrgShareResponse,
 } from '@crypwt/shared';
-import { and, count, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, isNotNull, isNull, sql, type SQL } from 'drizzle-orm';
 import type { Actor, Deps } from '../context';
 import type { Db, Tx } from '../db';
 import { schema } from '../db';
@@ -374,29 +376,99 @@ export async function revokeOrgInvite(
   await audit(deps.db, actor, { action: 'org.invite_revoke', orgId, target: removed.email });
 }
 
-export async function orgAudit(db: Db | Tx, actor: Actor, orgId: string): Promise<AuditEntry[]> {
+export const AUDIT_PAGE_SIZE = 100;
+export const AUDIT_MAX_PAGE_SIZE = 200;
+
+/**
+ * One page of an org's audit log, newest first: org events plus every event of
+ * its projects, including projects that have since been deleted.
+ */
+export async function orgAudit(
+  db: Db | Tx,
+  actor: Actor,
+  orgId: string,
+  query: AuditQuery = {},
+): Promise<AuditPage> {
   await requireOrgRole(db, orgId, actor.user.id, 'owner');
+  const log = schema.auditLog;
+  const conditions: SQL[] = [eq(log.orgId, orgId)];
+  if (query.projectId) conditions.push(eq(log.projectId, query.projectId));
+  if (query.projectName) {
+    // A deleted project's events keep its name but have lost its id.
+    conditions.push(isNull(log.projectId), eq(log.projectName, query.projectName));
+  }
+  if (query.actorId) conditions.push(eq(log.actorId, query.actorId));
+  if (query.before) {
+    const [cursor] = await db
+      .select({ createdAt: log.createdAt, id: log.id })
+      .from(log)
+      .where(and(eq(log.id, query.before), eq(log.orgId, orgId)))
+      .limit(1);
+    if (!cursor) throw badRequest('unknown cursor', 'invalid_cursor');
+    // Entries can share a timestamp, so the id breaks ties in the same order as the sort.
+    conditions.push(sql`(${log.createdAt}, ${log.id}) < (${cursor.createdAt}, ${cursor.id})`);
+  }
+  const limit = Math.min(query.limit ?? AUDIT_PAGE_SIZE, AUDIT_MAX_PAGE_SIZE);
+
   const rows = await db
     .select({
-      entry: schema.auditLog,
+      entry: log,
       actorEmail: schema.users.email,
-      projectName: sql<
-        string | null
-      >`coalesce(${schema.projects.name}, ${schema.auditLog.projectName})`,
+      projectName: sql<string | null>`coalesce(${schema.projects.name}, ${log.projectName})`,
     })
-    .from(schema.auditLog)
-    .leftJoin(schema.users, eq(schema.users.id, schema.auditLog.actorId))
-    .leftJoin(schema.projects, eq(schema.projects.id, schema.auditLog.projectId))
-    .where(eq(schema.auditLog.orgId, orgId))
-    .orderBy(desc(schema.auditLog.createdAt))
-    .limit(200);
-  return rows.map(({ entry, actorEmail, projectName }) => ({
-    id: entry.id,
-    action: entry.action,
-    actorEmail,
-    projectName,
-    via: entry.via,
-    target: entry.target,
-    createdAt: entry.createdAt.toISOString(),
-  }));
+    .from(log)
+    .leftJoin(schema.users, eq(schema.users.id, log.actorId))
+    .leftJoin(schema.projects, eq(schema.projects.id, log.projectId))
+    .where(and(...conditions))
+    .orderBy(desc(log.createdAt), desc(log.id))
+    .limit(limit + 1);
+
+  const page = rows.slice(0, limit);
+  return {
+    entries: page.map(({ entry, actorEmail, projectName }) => ({
+      id: entry.id,
+      action: entry.action,
+      projectId: entry.projectId,
+      projectName,
+      actorId: entry.actorId,
+      actorEmail,
+      via: entry.via,
+      target: entry.target,
+      createdAt: entry.createdAt.toISOString(),
+    })),
+    nextCursor: rows.length > limit ? page[page.length - 1]!.entry.id : null,
+  };
+}
+
+/** The projects and people that appear in an org's audit log, to filter it by. */
+export async function orgAuditFilters(
+  db: Db | Tx,
+  actor: Actor,
+  orgId: string,
+): Promise<AuditFilters> {
+  await requireOrgRole(db, orgId, actor.user.id, 'owner');
+  const log = schema.auditLog;
+  const live = await db
+    .select({ id: schema.projects.id, name: schema.projects.name })
+    .from(schema.projects)
+    .where(eq(schema.projects.orgId, orgId))
+    .orderBy(schema.projects.name);
+  const deleted = await db
+    .selectDistinct({ name: log.projectName })
+    .from(log)
+    .where(and(eq(log.orgId, orgId), isNull(log.projectId), isNotNull(log.projectName)))
+    .orderBy(log.projectName);
+  const actors = await db
+    .selectDistinct({ id: schema.users.id, email: schema.users.email })
+    .from(log)
+    .innerJoin(schema.users, eq(schema.users.id, log.actorId))
+    .where(eq(log.orgId, orgId))
+    .orderBy(schema.users.email);
+  return {
+    projects: [
+      ...live.map((p) => ({ id: p.id, name: p.name, deleted: false })),
+      ...deleted.map((p) => ({ id: null, name: p.name!, deleted: true })),
+    ],
+    actors,
+  };
 }

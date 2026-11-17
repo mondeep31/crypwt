@@ -81,7 +81,7 @@ describe('organizations', () => {
     // Management works: rename, members, audit, sharing.
     await bob.api.projects.update(project.id, { name: 'payments-v2' });
     expect((await bob.api.members.list(project.id)).members).toHaveLength(1);
-    await bob.api.projects.audit(project.id);
+    await bob.api.orgs.audit(orgId, { projectId: project.id });
     await bob.api.members.share(project.id, { email: carol.email, role: 'viewer' });
 
     // Contents do not.
@@ -203,6 +203,53 @@ describe('organizations', () => {
       'p',
       'kept',
     ]);
+  });
+
+  it('filters the audit log by project, deleted project and person, a page at a time', async () => {
+    await alice.api.orgs.addMember(orgId, { email: bob.email, role: 'member' });
+    const kept = await alice.vault.createProject(orgId, 'kept');
+    const gone = await bob.vault.createProject(orgId, 'gone');
+    await bob.api.projects.update(gone.id, { description: 'soon deleted' });
+    await alice.api.projects.remove(gone.id);
+
+    const filters = await alice.api.orgs.auditFilters(orgId);
+    expect(filters.projects).toEqual([
+      { id: kept.id, name: 'kept', deleted: false },
+      { id: null, name: 'gone', deleted: true },
+    ]);
+    expect(filters.actors.map((a) => a.email)).toEqual([alice.email, bob.email]);
+
+    const byProject = await alice.api.orgs.audit(orgId, { projectId: kept.id });
+    expect(byProject.entries.map((e) => e.action)).toEqual(['project.create']);
+    expect(byProject.entries[0]).toMatchObject({ projectId: kept.id, actorId: id(alice) });
+
+    const byDeleted = await alice.api.orgs.audit(orgId, { projectName: 'gone' });
+    expect(byDeleted.entries.map((e) => e.action)).toEqual(['project.update', 'project.create']);
+    expect(byDeleted.entries.every((e) => e.projectId === null && e.projectName === 'gone')).toBe(
+      true,
+    );
+
+    const byBob = await alice.api.orgs.audit(orgId, { actorId: id(bob) });
+    expect(byBob.entries.map((e) => e.action)).toEqual(['project.update', 'project.create']);
+
+    // Paging walks the whole log once, newest first, with no gaps or repeats.
+    const all = (await alice.api.orgs.audit(orgId)).entries.map((e) => e.id);
+    const walked: string[] = [];
+    let before: string | undefined;
+    do {
+      const page = await alice.api.orgs.audit(orgId, { limit: 2, before });
+      walked.push(...page.entries.map((e) => e.id));
+      before = page.nextCursor ?? undefined;
+    } while (before);
+    expect(walked).toEqual(all);
+    expect(all.length).toBeGreaterThan(2);
+
+    // Members of the org, even project owners, cannot read it.
+    expect((await failure(bob.api.orgs.audit(orgId, { projectId: kept.id }))).status).toBe(403);
+    expect((await failure(bob.api.orgs.auditFilters(orgId))).status).toBe(403);
+    expect(
+      (await failure(alice.api.orgs.audit(orgId, { projectId: kept.id, projectName: 'x' }))).status,
+    ).toBe(400);
   });
 
   it('filters projects by org', async () => {

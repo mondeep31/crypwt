@@ -7,10 +7,9 @@ import {
   updateMemberRequest,
   updateProjectRequest,
   idSchema,
-  type AuditEntry,
   type RotationMaterial,
 } from '@crypwt/shared';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { AppEnv, Deps } from '../context';
@@ -114,27 +113,6 @@ export function projectRoutes(deps: Deps) {
     // The project row is gone, so this entry is recorded against the org only.
     await audit(db, auth, { action: 'project.delete', orgId: project.orgId, target: project.name });
     return c.body(null, 204);
-  });
-
-  app.get('/projects/:projectId/audit', async (c) => {
-    const projectId = idParam(c, 'projectId');
-    await requireProjectManager(db, projectId, c.get('auth').user.id);
-    const rows = await db
-      .select({ entry: schema.auditLog, actorEmail: schema.users.email })
-      .from(schema.auditLog)
-      .leftJoin(schema.users, eq(schema.users.id, schema.auditLog.actorId))
-      .where(eq(schema.auditLog.projectId, projectId))
-      .orderBy(desc(schema.auditLog.createdAt))
-      .limit(200);
-    const entries: AuditEntry[] = rows.map(({ entry, actorEmail }) => ({
-      id: entry.id,
-      action: entry.action,
-      actorEmail,
-      via: entry.via,
-      target: entry.target,
-      createdAt: entry.createdAt.toISOString(),
-    }));
-    return c.json({ entries });
   });
 
   // --- members -------------------------------------------------------------

@@ -174,11 +174,12 @@ export function registerProjectCommands(program: Command): void {
 
   program
     .command('audit')
-    .description('recent activity in the project')
+    .description('recent activity in the project (org owners only)')
     .action(async () => {
       const { api } = await openApi();
       const found = await findProject(api, projectOf(program));
-      const { entries } = await api.projects.audit(found.id);
+      // The audit log lives on the org and is visible to its owners.
+      const { entries } = await api.orgs.audit(found.orgId, { projectId: found.id });
       out(
         table(
           entries.map((e) => [

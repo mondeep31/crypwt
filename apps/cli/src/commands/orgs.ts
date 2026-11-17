@@ -121,6 +121,37 @@ export function registerOrgCommands(program: Command): void {
     });
 
   org
+    .command('audit')
+    .description('recent activity across the organization (owners only)')
+    .option('-u, --user <email>', 'only events by this person')
+    .action(async (opts: { user?: string }, command: Command) => {
+      const { api } = await openApi();
+      const found = await findOrg(api, command.parent?.opts<{ org?: string }>().org);
+      let actorId: string | undefined;
+      if (opts.user) {
+        const address = opts.user.trim().toLowerCase();
+        const { actors } = await api.orgs.auditFilters(found.id);
+        const match = actors.find((a) => a.email === address);
+        if (!match) throw new CliError(`no activity by ${address} in "${found.name}"`);
+        actorId = match.id;
+      }
+      const { entries } = await api.orgs.audit(found.id, { actorId });
+      out(
+        table(
+          entries.map((e) => [
+            e.createdAt.replace('T', ' ').slice(0, 19),
+            e.actorEmail ?? '-',
+            e.via,
+            e.action,
+            e.projectName ?? '',
+            e.target ?? '',
+          ]),
+          ['TIME (UTC)', 'ACTOR', 'VIA', 'ACTION', 'PROJECT', 'TARGET'],
+        ),
+      );
+    });
+
+  org
     .command('add <email>')
     .description('add someone to the organization (owners only)')
     .option('-r, --role <role>', ORG_ROLES.join(' | '), 'member')

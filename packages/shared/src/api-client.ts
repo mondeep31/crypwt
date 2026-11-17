@@ -20,7 +20,9 @@ import type {
   Account,
   ApiErrorBody,
   ApiTokenInfo,
-  AuditEntry,
+  AuditFilters,
+  AuditPage,
+  AuditQuery,
   AuthResponse,
   KeyRequest,
   MembersResponse,
@@ -153,7 +155,15 @@ export function createApiClient(options: ApiClientOptions) {
       create: (body: CreateOrgRequest) => post<Org>('/v1/orgs', body),
       update: (id: string, body: CreateOrgRequest) => request<Org>('PATCH', o(id), body),
       remove: (id: string) => request<void>('DELETE', o(id)),
-      audit: (id: string) => get<{ entries: AuditEntry[] }>(`${o(id)}/audit`),
+      audit: (id: string, query: AuditQuery = {}) => {
+        const params = new URLSearchParams();
+        for (const [key, value] of Object.entries(query)) {
+          if (value !== undefined && value !== '') params.set(key, String(value));
+        }
+        const search = params.size > 0 ? `?${params}` : '';
+        return get<AuditPage>(`${o(id)}/audit${search}`);
+      },
+      auditFilters: (id: string) => get<AuditFilters>(`${o(id)}/audit/filters`),
       members: (id: string) => get<OrgMembersResponse>(`${o(id)}/members`),
       addMember: (id: string, body: OrgMemberRequest) =>
         post<OrgShareResponse>(`${o(id)}/members`, body),
@@ -173,7 +183,6 @@ export function createApiClient(options: ApiClientOptions) {
       create: (body: CreateProjectRequest) => post<Project>('/v1/projects', body),
       update: (id: string, body: UpdateProjectRequest) => request<Project>('PATCH', p(id), body),
       remove: (id: string) => request<void>('DELETE', p(id)),
-      audit: (id: string) => get<{ entries: AuditEntry[] }>(`${p(id)}/audit`),
       rotationMaterial: (id: string) => get<RotationMaterial>(`${p(id)}/rotation`),
       rotate: (id: string, body: RotateProjectRequest) => post<Project>(`${p(id)}/rotation`, body),
     },

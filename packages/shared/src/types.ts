@@ -211,11 +211,41 @@ export interface RotationMaterial {
 export interface AuditEntry {
   id: string;
   action: string;
-  projectName?: string | null;
+  /** Null for org-level events, and for events of a project that has since been deleted. */
+  projectId: string | null;
+  /** The project's name; kept after the project is deleted. */
+  projectName: string | null;
+  /** Null once the acting account no longer exists. */
+  actorId: string | null;
   actorEmail: string | null;
   via: string;
   target: string | null;
   createdAt: string;
+}
+
+/**
+ * Narrows an org's audit log. `projectName` selects a deleted project's events,
+ * which have lost their project id.
+ */
+export interface AuditQuery {
+  projectId?: string;
+  projectName?: string;
+  actorId?: string;
+  /** Id of the last entry already shown; returns the entries after it. */
+  before?: string;
+  limit?: number;
+}
+
+export interface AuditPage {
+  entries: AuditEntry[];
+  /** Pass as `before` to load the next page; null when there is nothing older. */
+  nextCursor: string | null;
+}
+
+/** What an org's audit log can be filtered by: projects and people that appear in it. */
+export interface AuditFilters {
+  projects: { id: string | null; name: string; deleted: boolean }[];
+  actors: { id: string; email: string }[];
 }
 
 export interface ApiErrorBody {
