@@ -7,6 +7,7 @@ A reference for everything crypwt does: the organization and project model, the 
 - [Dashboard](#dashboard)
 - [Secret types](#secret-types)
 - [SSH keys](#ssh-keys)
+- [Passkeys](#passkeys)
 - [Sharing and key handover](#sharing-and-key-handover)
 - [Removing people and key rotation](#removing-people-and-key-rotation)
 - [CLI](#cli)
@@ -68,7 +69,7 @@ The dashboard is organised around a sidebar:
 - **Org switcher** (top): every org you belong to, plus _New organization_. The last org you used opens next time.
 - **Projects / Members / Audit log / Organization settings**: pages for the current org. The audit log is shown to org owners.
 - **Project list**: every project you can see in this org. A crossed-eye icon marks a project you manage as org owner but cannot read. A yellow dot means your access is waiting for the key.
-- **Account** (bottom): account settings (password, recovery key, two-factor, MCP tokens, sessions), _Lock_ and _Log out_.
+- **Account** (bottom): account settings (password, recovery key, passkeys, two-factor, MCP tokens, sessions), _Lock_ and _Log out_.
 
 On narrow screens the sidebar becomes a drawer behind the menu button.
 
@@ -124,6 +125,21 @@ Private keys are checked on your device before they are encrypted, in both the d
 - the public key in `authorized_keys` form when none was stored. The editor offers to fill it in.
 
 Fingerprints are computed in your browser or CLI from the decrypted key. The server never sees them.
+
+## Passkeys
+
+A passkey (Touch ID or Face ID through iCloud Keychain, Windows Hello, Google Password Manager, or a hardware security key) can stand in for the master password in the dashboard. Each time, you choose: use the passkey or type the password. The password always keeps working, and the CLI uses only the password.
+
+- **Add one** in _Account settings → Passkeys_. You confirm with your master password, then with the device. Up to 20 per account.
+- **Log in** with _Log in with a passkey_; no email is needed. **Unlock** a locked session with _Unlock with a passkey_.
+- A passkey proves both the device and the person (fingerprint, face or PIN), so logging in with one does not ask for the two-factor code.
+- Passkeys belong to the dashboard's domain. Each crypwt instance needs its own.
+
+How it unlocks without the password: passkeys support an extension called PRF. When the passkey is used, the authenticator also returns a secret derived from a key that never leaves it. The browser turns that secret into a key that wraps a copy of your account key, and the server stores only the wrapped copy. The server never sees the secret, so it still cannot decrypt anything. Changing the master password does not affect passkeys, because the account key stays the same. Removing a passkey deletes its copy.
+
+A passkey whose provider lacks PRF can sign in but could not unlock the vault, so the dashboard refuses to add it. Recent Safari and Chrome with iCloud Keychain, Chrome with Google Password Manager, and FIDO2 security keys support PRF. Support elsewhere varies.
+
+Audit actions: `passkey.add`, `passkey.remove`, and `account.login` with the passkey's name as target.
 
 ## Sharing and key handover
 
