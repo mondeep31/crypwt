@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Button, ErrorText, Field, Input } from '@/components/ui';
 import { KeyIcon } from '@/components/icons';
-import { passkeySupport } from '@/lib/passkey';
+import { passkeySupport, usePasskeyShortcut } from '@/lib/passkey';
 import { errorMessage, useVault } from '@/lib/vault-context';
 
 export default function LoginPage() {
@@ -23,6 +23,11 @@ export default function LoginPage() {
   useEffect(() => {
     void passkeySupport().then((support) => setCanPasskey(support !== 'unsupported'));
   }, []);
+
+  const shortcut = usePasskeyShortcut(
+    canPasskey && !busy && !passkeyBusy,
+    () => void withPasskey(),
+  );
 
   async function withPasskey() {
     setPasskeyBusy(true);
@@ -107,9 +112,17 @@ export default function LoginPage() {
             busy={passkeyBusy}
             disabled={busy}
             onClick={() => void withPasskey()}
+            aria-keyshortcuts={
+              shortcut ? (shortcut.startsWith('⌘') ? 'Meta+K' : 'Control+K') : undefined
+            }
           >
             <KeyIcon width={14} height={14} />
             Log in with a passkey
+            {shortcut && (
+              <kbd className="ml-1.5 rounded border border-line-strong px-1.5 font-sans text-[11px] font-medium text-faint">
+                {shortcut}
+              </kbd>
+            )}
           </Button>
         </>
       )}

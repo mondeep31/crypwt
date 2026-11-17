@@ -1,6 +1,7 @@
 'use client';
 
 import { fromBase64Url, PASSKEY_PRF_SALT, randomBytes, toBase64Url } from '@crypwt/crypto';
+import { useEffect, useRef, useState } from 'react';
 import type {
   PasskeyAssertionJSON,
   PasskeyAssertionOptions,
@@ -226,4 +227,36 @@ export function suggestedPasskeyName(): string {
   if (/Windows/.test(ua)) return 'Windows';
   if (/Linux/.test(ua)) return 'Linux';
   return 'Passkey';
+}
+
+const isMac = () =>
+  typeof navigator !== 'undefined' &&
+  /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+
+/**
+ * ⌘K (Ctrl+K elsewhere) runs the passkey button's action, even while typing in a field.
+ * Returns the label to show on the button; empty until mounted, so server and client render alike.
+ */
+export function usePasskeyShortcut(enabled: boolean, action: () => void): string {
+  const latest = useRef(action);
+  const [label, setLabel] = useState('');
+  useEffect(() => {
+    latest.current = action;
+  });
+  useEffect(() => {
+    setLabel(isMac() ? '⌘K' : 'Ctrl K');
+  }, []);
+  useEffect(() => {
+    if (!enabled) return;
+    const onKey = (event: KeyboardEvent) => {
+      const modifier = isMac() ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+      if (!modifier || event.altKey || event.shiftKey || event.repeat) return;
+      if (event.key.toLowerCase() !== 'k') return;
+      event.preventDefault();
+      latest.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [enabled]);
+  return label;
 }
