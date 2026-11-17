@@ -40,7 +40,7 @@ The server stores organization and project names, secret labels and types, membe
 | See **every** project in the org                    |               ✓               |         only own         |
 | Rename / delete **any** project in the org          |               ✓               |                          |
 | Add or remove members of **any** project in the org |               ✓               |                          |
-| Read the org activity log                           |               ✓               |                          |
+| Read the audit log                                  |               ✓               |                          |
 | Add, remove and change org members                  |               ✓               |                          |
 | Rename / delete the org (must have no projects)     |               ✓               |                          |
 | **Read secrets** of a project                       | only if also a project member | only if a project member |
@@ -55,7 +55,6 @@ Org owners manage projects but **cannot decrypt** one unless they are also a mem
 | Create, edit, rename and delete secrets |   ✓   |   ✓    |        |
 | Add, remove members and change roles    |   ✓   |        |        |
 | Rename and delete the project           |   ✓   |        |        |
-| Read the project activity log           |   ✓   |        |        |
 | Hand the key to new members, rotate key |   ✓   |        |        |
 
 - A project can have several owners and must always keep at least one **who holds its key**. An owner still waiting for the key does not count, because only a keyed owner can hand the key over or replace it. The last keyed owner can be neither removed nor demoted.
@@ -67,7 +66,7 @@ Org owners manage projects but **cannot decrypt** one unless they are also a mem
 The dashboard is organised around a sidebar:
 
 - **Org switcher** (top): every org you belong to, plus _New organization_. The last org you used opens next time.
-- **Projects / Members / Activity / Organization settings**: pages for the current org. Activity is shown to org owners.
+- **Projects / Members / Audit log / Organization settings**: pages for the current org. The audit log is shown to org owners.
 - **Project list**: every project you can see in this org. A crossed-eye icon marks a project you manage as org owner but cannot read. A yellow dot means your access is waiting for the key.
 - **Account** (bottom): account settings (password, recovery key, two-factor, MCP tokens, sessions), _Lock_ and _Log out_.
 
@@ -79,7 +78,6 @@ On narrow screens the sidebar becomes a drawer behind the menu button.
 | -------- | --------------------------- | ------------------------------------------------------------------------ |
 | Secrets  | project members             | Search, add, view, edit, delete secrets; live MFA codes; SSH key details |
 | Members  | project members, org owners | Share by email, change roles inline, remove, cancel invites              |
-| Activity | project owners, org owners  | Last 200 events in the project                                           |
 | Settings | project owners, org owners  | Rename, description, delete (type the name to confirm)                   |
 
 Destructive actions (removing people, deleting secrets, projects or orgs) always ask in a dialog first. Deleting a project or org requires typing its name.
@@ -160,6 +158,7 @@ crypwt org members
 crypwt org add dev@example.com --role member   # or --role owner
 crypwt org role dev@example.com owner
 crypwt org remove dev@example.com
+crypwt org audit                  # owners only; --user dev@example.com to narrow
 crypwt org rename "Acme Inc"
 crypwt org delete acme            # only when it has no projects
 
@@ -171,7 +170,7 @@ crypwt project delete backend
 crypwt members
 crypwt share dev@example.com --role editor     # owner | editor | viewer
 crypwt unshare dev@example.com
-crypwt audit
+crypwt audit                      # the selected project's events (org owners only)
 
 # secrets
 crypwt secret set db-root
@@ -216,8 +215,12 @@ The server instructions tell the agent to share or revoke only when you have ask
 
 Every write and every secret read is recorded with actor, channel (`web`, `cli`, `mcp`), target and IP.
 
-- **Project activity** (project owners, org owners): the project's own events.
-- **Org activity** (org owners): org events plus events from all of its projects. A deleted project's events stay here, still showing its name, next to its `project.delete` entry.
+The log belongs to the organization and only **org owners** can read it, on the **Audit log** page of the dashboard, with `crypwt org audit`, or through `GET /v1/orgs/:orgId/audit`. Project owners who are not org owners do not see it.
+
+- It holds org events and the events of every project in the org, newest first, loaded 100 at a time.
+- Filter by **project** or by **person**. Click a project or person in a row to filter by them. Filters are kept in the page URL, so a filtered view can be shared with other owners.
+- A deleted project's events stay in the log under its name, listed under **Deleted projects** in the project filter.
+- An org owner sees an **Audit log** link on each project page, which opens the log filtered to that project.
 
 Recorded actions include `org.create`, `org.member_add`, `org.member_remove`, `org.member_role`, `org.invite`, `project.create`, `project.update`, `project.delete`, `member.share`, `member.invite`, `member.remove`, `member.role`, `member.key_handover`, `project.rotate_key`, `secret.create`, `secret.update`, `secret.rename`, `secret.read`, `secret.read_many` and `secret.delete`.
 
