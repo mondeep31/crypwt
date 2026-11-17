@@ -196,11 +196,11 @@ export function Sidebar({ onNavigate }: { onNavigate: () => void }) {
             </NavItem>
             {currentOrg.role === 'owner' && (
               <NavItem
-                href={orgPath(currentOrg.id, '/activity')}
+                href={orgPath(currentOrg.id, '/audit')}
                 icon={<ActivityIcon />}
                 onNavigate={onNavigate}
               >
-                Activity
+                Audit log
               </NavItem>
             )}
             <NavItem

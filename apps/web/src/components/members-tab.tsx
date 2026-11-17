@@ -5,7 +5,6 @@ import {
   ASSIGNABLE_ROLES,
   canManageProject,
   type AssignableRole,
-  type AuditEntry,
   type Member,
   type MembersResponse,
   type Project,
@@ -13,20 +12,17 @@ import {
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, errorMessage, useUnlocked } from '@/lib/vault-context';
 import { useConfirm } from './dialog';
-import { ActivityIcon } from './icons';
 import {
   Avatar,
   Badge,
   Button,
   Callout,
-  EmptyState,
   ErrorText,
   Input,
   Muted,
   Panel,
   RevealOnce,
   Select,
-  timeAgo,
 } from './ui';
 
 const ROLE_HELP: Record<AssignableRole, string> = {
@@ -315,48 +311,4 @@ export function MembersTab({ project, onChanged }: { project: Project; onChanged
       )}
     </div>
   );
-}
-
-export function AuditList({ entries }: { entries: AuditEntry[] }) {
-  if (entries.length === 0) {
-    return <EmptyState icon={<ActivityIcon />} title="Nothing yet" />;
-  }
-  return (
-    <Panel className="divide-y divide-line">
-      {entries.map((entry) => (
-        <div
-          key={entry.id}
-          className="grid gap-x-4 gap-y-0.5 px-4 py-2.5 text-[13px] sm:grid-cols-[1fr_auto]"
-        >
-          <p className="min-w-0 truncate">
-            <span className="font-mono text-[12px]">{entry.action}</span>
-            {entry.projectName && <span className="text-muted"> in {entry.projectName}</span>}
-            {entry.target && <span className="text-muted"> · {entry.target}</span>}
-          </p>
-          <p
-            className="text-muted sm:text-right"
-            title={new Date(entry.createdAt).toLocaleString()}
-          >
-            {entry.actorEmail ?? 'deleted user'} · {entry.via} · {timeAgo(entry.createdAt)}
-          </p>
-        </div>
-      ))}
-    </Panel>
-  );
-}
-
-export function ActivityTab({ project }: { project: Project }) {
-  const [entries, setEntries] = useState<AuditEntry[]>();
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    api.projects.audit(project.id).then(
-      (r) => setEntries(r.entries),
-      (e) => setError(errorMessage(e)),
-    );
-  }, [project.id]);
-
-  if (error) return <ErrorText>{error}</ErrorText>;
-  if (!entries) return <Muted>Loading</Muted>;
-  return <AuditList entries={entries} />;
 }

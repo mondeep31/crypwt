@@ -4,15 +4,15 @@ import { canManageProject, type Project } from '@crypwt/shared';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
-import { EyeOffIcon } from '@/components/icons';
-import { ActivityTab, MembersTab } from '@/components/members-tab';
+import { ActivityIcon, EyeOffIcon } from '@/components/icons';
+import { MembersTab } from '@/components/members-tab';
 import { ProjectSettings } from '@/components/project-settings';
 import { SecretsTab } from '@/components/secrets-tab';
 import { Badge, Callout, ErrorText, PageHeader, Tabs } from '@/components/ui';
 import { orgPath, useOrg, useOrgs } from '@/lib/org-context';
 import { api, errorMessage } from '@/lib/vault-context';
 
-type Tab = 'secrets' | 'members' | 'activity' | 'settings';
+type Tab = 'secrets' | 'members' | 'settings';
 
 export default function ProjectPage() {
   const { id } = useParams<{ id: string }>();
@@ -52,9 +52,7 @@ export default function ProjectPage() {
   const tabs: { id: Tab; label: string; count?: number }[] = [];
   if (member) tabs.push({ id: 'secrets', label: 'Secrets', count: project.secretCount });
   tabs.push({ id: 'members', label: 'Members', count: project.memberCount });
-  if (canManage) {
-    tabs.push({ id: 'activity', label: 'Activity' }, { id: 'settings', label: 'Settings' });
-  }
+  if (canManage) tabs.push({ id: 'settings', label: 'Settings' });
   const current = tab && tabs.some((t) => t.id === tab) ? tab : tabs[0]!.id;
 
   const changed = () => {
@@ -84,6 +82,18 @@ export default function ProjectPage() {
           )
         }
         description={project.description || undefined}
+        actions={
+          // The audit log is org-wide and for org owners; this opens it on this project.
+          project.orgRole === 'owner' ? (
+            <Link
+              href={orgPath(org.id, `/audit?project=${project.id}`)}
+              className="flex items-center gap-1.5 text-[13px] font-medium text-muted hover:text-fg"
+            >
+              <ActivityIcon width={14} height={14} />
+              Audit log
+            </Link>
+          ) : undefined
+        }
       />
 
       {!member && (
@@ -114,7 +124,6 @@ export default function ProjectPage() {
       <ErrorText>{error}</ErrorText>
       {current === 'secrets' && <SecretsTab key={project.keyVersion} project={project} />}
       {current === 'members' && <MembersTab project={project} onChanged={changed} />}
-      {current === 'activity' && <ActivityTab project={project} />}
       {current === 'settings' && <ProjectSettings project={project} onChanged={setProject} />}
     </div>
   );
