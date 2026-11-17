@@ -99,6 +99,7 @@ Other properties:
 - Sessions and tokens are 256-bit random values stored only as SHA-256 hashes. Dashboard sessions use an `HttpOnly`, `SameSite=Strict`, host-locked cookie plus an origin check.
 - Removing a member flags the project; the next project owner client replaces the project key and re-encrypts every stored version. Still change any secret that person has seen.
 - Account 2FA (TOTP) with single-use recovery codes. Each code step is accepted once.
+- One-time share links: send a secret to someone without an account. The key lives only in the link's `#fragment`, so the server stores ciphertext it cannot open. See [One-time share links](docs/guide.md#one-time-share-links).
 - Passkeys (Touch ID, Windows Hello, security keys) can log in and unlock the dashboard instead of the master password, through the WebAuthn PRF extension. See [Passkeys](docs/guide.md#passkeys).
 - A forgotten master password can only be reset with the recovery key shown at signup. There is no server-side reset, by design.
 - Strict Content-Security-Policy with per-request nonces, no CORS, no caching of responses, rate limits and lockout on authentication.

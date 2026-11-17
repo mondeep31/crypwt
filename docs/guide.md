@@ -9,6 +9,7 @@ A reference for everything crypwt does: the organization and project model, the 
 - [SSH keys](#ssh-keys)
 - [Passkeys](#passkeys)
 - [Sharing and key handover](#sharing-and-key-handover)
+- [One-time share links](#one-time-share-links)
 - [Removing people and key rotation](#removing-people-and-key-rotation)
 - [CLI](#cli)
 - [MCP for agents](#mcp-for-agents)
@@ -154,6 +155,18 @@ Org invites work the same way: an org owner adds an email as `owner` or `member`
 
 **Verifying keys**: the server distributes public keys. For sensitive projects compare the key fingerprint shown in Members, Settings or `crypwt whoami` with the person out of band.
 
+## One-time share links
+
+Send a secret to someone outside crypwt, for example a contractor or a vendor. The recipient does not need an account.
+
+- Open a secret and choose **Share link**, or run `crypwt secret share <label> --expires 1d`. A link expires after 1 hour, 1 day or 7 days.
+- The link reveals the secret **once**. The recipient's page has a **Reveal** button, so link previews in chat apps cannot use the link up. After that, or after expiry, the link only says it no longer works.
+- The link holds a copy of the version you shared; later edits do not change it.
+- Your browser encrypts the copy with a fresh random key. That key is the part of the link after `#`, which browsers never send to a server, so crypwt stores only ciphertext it cannot open.
+- Anyone who can read the secret can share it, viewers included; they could copy it out anyway. Every link is in the audit log: `share.create`, `share.revoke`, and `share.open`, which is recorded as _someone with the link_.
+- Your unopened links are listed in _Account settings → Shared links_, where you can revoke them. A link also stops working when its secret or project is deleted, or when you leave or are removed from the project. You can have up to 50 active links.
+- If you did not open a link you were sent and it says it was already used, someone else opened it: tell the sender so they can change the secret.
+
 ## Removing people and key rotation
 
 - Removing someone from a project, or someone leaving, flags the project. The next project owner client replaces the project key and re-encrypts every stored version, all in one transaction.
@@ -191,6 +204,7 @@ crypwt audit                      # the selected project's events (org owners on
 # secrets
 crypwt secret set db-root
 crypwt secret get db-root -f password
+crypwt secret share db-root --expires 1h          # one-time link; 1h | 1d | 7d
 crypwt env push .env && crypwt run -- npm start
 crypwt ssh add deploy ~/.ssh/id_ed25519        # validates, prints type and fingerprint
 crypwt ssh get deploy -o ./deploy_key
