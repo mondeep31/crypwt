@@ -5,3 +5,4 @@ export * from './sealed';
 export * from './totp';
 export * from './vault';
 export * from './ssh';
+export * from './passkey';
