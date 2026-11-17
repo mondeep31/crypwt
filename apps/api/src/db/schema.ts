@@ -217,7 +217,10 @@ export const auditLog = pgTable(
     actorId: uuid('actor_id').references(() => users.id, { onDelete: 'set null' }),
     via: text('via').notNull(),
     action: text('action').notNull(),
-    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    /** Kept when the project is deleted, so the org log still holds its history. */
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'set null' }),
+    /** The project's name when the event happened; survives deletion and renames. */
+    projectName: text('project_name'),
     orgId: uuid('org_id').references(() => organizations.id, { onDelete: 'cascade' }),
     target: text('target'),
     ip: text('ip'),

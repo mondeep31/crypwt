@@ -27,8 +27,9 @@ import {
 } from '../lib/http';
 import { requireSession } from '../lib/sessions';
 import {
-  countOwners,
   getProject,
+  isLastKeyedOwner,
+  LAST_OWNER_MESSAGE,
   listProjects,
   lockProject,
   requireMembership,
@@ -161,8 +162,13 @@ export function projectRoutes(deps: Deps) {
       await lockProject(tx, projectId, 'update');
       await requireProjectManager(tx, projectId, auth.user.id);
       const [target] = await tx
-        .select({ role: schema.projectMembers.role })
+        .select({
+          role: schema.projectMembers.role,
+          status: schema.projectMembers.status,
+          email: schema.users.email,
+        })
         .from(schema.projectMembers)
+        .innerJoin(schema.users, eq(schema.users.id, schema.projectMembers.userId))
         .where(
           and(
             eq(schema.projectMembers.projectId, projectId),
@@ -171,8 +177,9 @@ export function projectRoutes(deps: Deps) {
         )
         .limit(1);
       if (!target) throw notFound('member not found');
-      if (target.role === 'owner' && role !== 'owner' && (await countOwners(tx, projectId)) <= 1) {
-        throw forbidden('a project needs at least one owner', 'owner_required');
+      if (target.role === role) return;
+      if (role !== 'owner' && (await isLastKeyedOwner(tx, projectId, target))) {
+        throw forbidden(LAST_OWNER_MESSAGE, 'owner_required');
       }
       await tx
         .update(schema.projectMembers)
@@ -183,8 +190,12 @@ export function projectRoutes(deps: Deps) {
             eq(schema.projectMembers.userId, userId),
           ),
         );
+      await audit(tx, auth, {
+        action: 'member.role',
+        projectId,
+        target: `${target.email} to ${role}`,
+      });
     });
-    await audit(db, auth, { action: 'member.role', projectId, target: `${userId} to ${role}` });
     return c.body(null, 204);
   });
 

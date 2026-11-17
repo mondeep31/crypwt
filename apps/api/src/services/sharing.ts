@@ -14,7 +14,13 @@ import { schema } from '../db';
 import { audit } from '../lib/audit';
 import { badRequest, conflict, forbidden, notFound } from '../lib/http';
 import { newToken } from '../lib/secrets';
-import { countOwners, lockProject, requireMembership, requireProjectManager } from './access';
+import {
+  isLastKeyedOwner,
+  LAST_OWNER_MESSAGE,
+  lockProject,
+  requireMembership,
+  requireProjectManager,
+} from './access';
 
 export const INVITE_TTL_MS = 14 * 24 * 60 * 60_000;
 
@@ -53,21 +59,27 @@ export async function shareProject(
     .limit(1);
 
   if (recipient) {
-    const inserted = await db
-      .insert(schema.projectMembers)
-      .values({
-        projectId,
-        userId: recipient.id,
-        role,
-        status: 'pending_key',
-        grantedBy: actor.user.id,
-        grantedVia: actor.via,
-      })
-      .onConflictDoNothing()
-      .returning({ userId: schema.projectMembers.userId });
-    if (inserted.length === 0) throw conflict(`${email} already has access`, 'already_member');
-    await joinOrg(db, management.project.orgId, recipient.id);
-    await audit(db, actor, { action: 'member.share', projectId, target: `${email} as ${role}` });
+    await db.transaction(async (tx) => {
+      const inserted = await tx
+        .insert(schema.projectMembers)
+        .values({
+          projectId,
+          userId: recipient.id,
+          role,
+          status: 'pending_key',
+          grantedBy: actor.user.id,
+          grantedVia: actor.via,
+        })
+        .onConflictDoNothing()
+        .returning({ userId: schema.projectMembers.userId });
+      if (inserted.length === 0) throw conflict(`${email} already has access`, 'already_member');
+      // An invite left from before they registered (e.g. without the link) is now moot.
+      await tx
+        .delete(schema.invites)
+        .where(and(eq(schema.invites.projectId, projectId), eq(schema.invites.email, email)));
+      await joinOrg(tx, management.project.orgId, recipient.id);
+      await audit(tx, actor, { action: 'member.share', projectId, target: `${email} as ${role}` });
+    });
     return { outcome: 'shared', email, role };
   }
 
@@ -194,6 +206,7 @@ export async function listMembers(
     role: invite.role,
     via: invite.via,
     createdAt: invite.createdAt.toISOString(),
+    expiresAt: invite.expiresAt.toISOString(),
   }));
   return { members, invites };
 }
@@ -228,11 +241,8 @@ export async function removeMember(
       )
       .limit(1);
     if (!target) throw notFound('member not found');
-    if (target.member.role === 'owner' && (await countOwners(tx, projectId)) <= 1) {
-      throw forbidden(
-        'a project needs at least one owner; make someone else owner first, or delete the project',
-        'owner_required',
-      );
+    if (await isLastKeyedOwner(tx, projectId, target.member)) {
+      throw forbidden(LAST_OWNER_MESSAGE, 'owner_required');
     }
 
     await tx

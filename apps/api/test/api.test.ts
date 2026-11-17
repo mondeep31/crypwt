@@ -109,6 +109,28 @@ describe('signup policy', () => {
     });
   });
 
+  it('drops a stale invite once its address is shared with directly', async () => {
+    await h.close();
+    h = await createHarness({ allowOpenSignup: true });
+    const alice = await h.signUp('alice@example.com');
+    const { project } = await projectWithSecret(alice);
+    const invited = await alice.api.members.share(project.id, {
+      email: 'bob@example.com',
+      role: 'viewer',
+    });
+    expect(invited.outcome).toBe('invited');
+    const { invites } = await alice.api.members.list(project.id);
+    expect(new Date(invites[0]!.expiresAt).getTime()).toBeGreaterThan(Date.now());
+
+    // Bob signs up without the link, so the invite is never redeemed.
+    const bob = await h.signUp('bob@example.com');
+    expect((await alice.api.members.list(project.id)).invites).toHaveLength(1);
+    await alice.api.members.share(project.id, { email: bob.email, role: 'viewer' });
+    const after = await alice.api.members.list(project.id);
+    expect(after.invites).toEqual([]);
+    expect(after.members.map((m) => m.email)).toContain(bob.email);
+  });
+
   it('only lets the instance admin issue instance invites', async () => {
     const alice = await h.signUp('alice@example.com');
     const bob = await h.signUpInvited(alice, 'bob@example.com');
@@ -479,6 +501,22 @@ describe('authorization', () => {
     ).toMatchObject({ status: 403, code: 'owner_required' });
   });
 
+  it('only counts owners holding the key towards the last owner', async () => {
+    // Bob is made owner but his key has not been handed over yet.
+    await alice.api.members.share(projectId, { email: bob.email, role: 'owner' });
+    expect(
+      await failure(alice.api.members.remove(projectId, alice.vault.account.id)),
+    ).toMatchObject({ status: 403, code: 'owner_required' });
+    expect(
+      await failure(bob.api.members.setRole(projectId, alice.vault.account.id, 'editor')),
+    ).toMatchObject({ status: 403, code: 'owner_required' });
+
+    // Once Bob holds the key, Alice may go.
+    await alice.vault.fulfilKeyRequests();
+    await alice.api.members.remove(projectId, alice.vault.account.id);
+    expect((await reload(bob, projectId)).role).toBe('owner');
+  });
+
   it('refuses a role outside the assignable set', async () => {
     const response = await h.request(`/v1/projects/${projectId}/members`, {
       method: 'POST',
@@ -776,6 +814,23 @@ describe('mcp', () => {
     const confirmed = await alice.vault.maintain(async () => true);
     expect(confirmed.fulfilled).toHaveLength(1);
     expect((await reload(bob, project.id)).status).toBe('active');
+  });
+
+  it('confirms only the targeted grant, leaving other agent shares on hold', async () => {
+    const { alice, bob, token, project } = await setup();
+    alice.vault.account = await alice.api.account.update({ confirmAgentShares: true });
+    await h.callTool(token, 'share_project', { project: 'backend', email: bob.email });
+
+    // Sharing another project by hand hands over that key alone.
+    const other = await alice.vault.createProject(project.orgId, 'other');
+    await alice.api.members.share(other.id, { email: bob.email, role: 'viewer' });
+    const { fulfilled, awaitingConfirmation } = await alice.vault.fulfilKeyRequests(
+      async (request) => request.projectId === other.id && request.email === bob.email,
+    );
+    expect(fulfilled.map((r) => r.projectId)).toEqual([other.id]);
+    expect(awaitingConfirmation.map((r) => r.projectId)).toEqual([project.id]);
+    expect((await reload(bob, project.id)).status).toBe('pending_key');
+    expect((await reload(bob, other.id)).status).toBe('active');
   });
 
   it('applies the same permissions as the rest of the API', async () => {

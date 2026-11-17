@@ -15,6 +15,13 @@
       "when": 1794829930798,
       "tag": "0001_orgs",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1794936893412,
+      "tag": "0002_audit_keep_history",
+      "breakpoints": true
     }
   ]
 }

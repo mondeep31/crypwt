@@ -211,14 +211,49 @@ export async function getProject(db: Db | Tx, userId: string, projectId: string)
   return project;
 }
 
-export async function countOwners(db: Db | Tx, projectId: string): Promise<number> {
+/**
+ * Owners who hold the project key. Only they can hand the key over or replace it,
+ * so a project must always keep at least one; an owner still awaiting the key does not count.
+ */
+export async function countKeyedOwners(db: Db | Tx, projectId: string): Promise<number> {
   const [row] = await db
     .select({ n: count() })
     .from(schema.projectMembers)
     .where(
-      and(eq(schema.projectMembers.projectId, projectId), eq(schema.projectMembers.role, 'owner')),
+      and(
+        eq(schema.projectMembers.projectId, projectId),
+        eq(schema.projectMembers.role, 'owner'),
+        eq(schema.projectMembers.status, 'active'),
+      ),
     );
   return row?.n ?? 0;
+}
+
+/** Whether removing or demoting this member would leave the project without a keyed owner. */
+export async function isLastKeyedOwner(
+  db: Db | Tx,
+  projectId: string,
+  member: { role: Role; status: MemberStatus },
+): Promise<boolean> {
+  return (
+    member.role === 'owner' &&
+    member.status === 'active' &&
+    (await countKeyedOwners(db, projectId)) <= 1
+  );
+}
+
+export const LAST_OWNER_MESSAGE =
+  'a project needs at least one owner who holds its key; make someone else owner first, or delete the project';
+
+/** Serialises changes to an org's owners, so two owners cannot remove each other at once. */
+export async function lockOrg(tx: Tx, orgId: string) {
+  const [org] = await tx
+    .select()
+    .from(schema.organizations)
+    .where(eq(schema.organizations.id, orgId))
+    .for('update');
+  if (!org) throw notFound('organization not found');
+  return org;
 }
 
 /**

@@ -23,6 +23,9 @@ export async function audit(db: Db | Tx, actor: Actor, event: AuditEvent): Promi
     via: actor.via,
     action: event.action,
     projectId: event.projectId ?? null,
+    projectName: event.projectId
+      ? sql`(select ${schema.projects.name} from ${schema.projects} where ${schema.projects.id} = ${event.projectId})`
+      : null,
     orgId,
     target: event.target ?? null,
     ip: actor.ip,

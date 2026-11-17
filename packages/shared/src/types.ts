@@ -70,6 +70,8 @@ export interface Org {
   role: OrgRole;
   projectCount: number;
   memberCount: number;
+  /** An org always keeps at least one owner, so the last one cannot leave. */
+  ownerCount: number;
   createdAt: string;
 }
 
@@ -87,6 +89,7 @@ export interface OrgInvite {
   email: string;
   role: OrgRole;
   createdAt: string;
+  expiresAt: string;
 }
 
 export interface OrgMembersResponse {
@@ -146,6 +149,8 @@ export interface Invite {
   role: Role;
   via: GrantChannel;
   createdAt: string;
+  /** An expired invite no longer works; cancel it and invite again. */
+  expiresAt: string;
 }
 
 export interface MembersResponse {

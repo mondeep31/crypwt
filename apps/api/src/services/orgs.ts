@@ -13,7 +13,7 @@ import { schema } from '../db';
 import { audit } from '../lib/audit';
 import { badRequest, conflict, forbidden, notFound } from '../lib/http';
 import { newToken } from '../lib/secrets';
-import { requireOrgRole } from './access';
+import { lockOrg, requireOrgRole } from './access';
 import { INVITE_TTL_MS, inviteUrl } from './sharing';
 
 const orgColumns = {
@@ -21,6 +21,7 @@ const orgColumns = {
   role: schema.orgMembers.role,
   projectCount: sql<number>`(select count(*)::int from ${schema.projects} where ${schema.projects.orgId} = ${schema.organizations.id})`,
   memberCount: sql<number>`(select count(*)::int from ${schema.orgMembers} om where om.org_id = ${schema.organizations.id})`,
+  ownerCount: sql<number>`(select count(*)::int from ${schema.orgMembers} om where om.org_id = ${schema.organizations.id} and om.role = 'owner')`,
 };
 
 function toOrg(row: {
@@ -28,6 +29,7 @@ function toOrg(row: {
   role: OrgRole;
   projectCount: number;
   memberCount: number;
+  ownerCount: number;
 }): Org {
   return {
     id: row.org.id,
@@ -35,6 +37,7 @@ function toOrg(row: {
     role: row.role,
     projectCount: row.projectCount,
     memberCount: row.memberCount,
+    ownerCount: row.ownerCount,
     createdAt: row.org.createdAt.toISOString(),
   };
 }
@@ -87,6 +90,7 @@ export async function renameOrg(deps: Deps, actor: Actor, orgId: string, name: s
 export async function deleteOrg(deps: Deps, actor: Actor, orgId: string): Promise<void> {
   await deps.db.transaction(async (tx) => {
     const { org } = await requireOrgRole(tx, orgId, actor.user.id, 'owner');
+    await lockOrg(tx, orgId);
     const [projects] = await tx
       .select({ n: count() })
       .from(schema.projects)
@@ -136,6 +140,7 @@ export async function listOrgMembers(
       email: invite.email,
       role: invite.orgRole ?? 'member',
       createdAt: invite.createdAt.toISOString(),
+      expiresAt: invite.expiresAt.toISOString(),
     })),
   };
 }
@@ -159,15 +164,27 @@ export async function addOrgMember(
     .limit(1);
 
   if (recipient) {
-    const inserted = await db
-      .insert(schema.orgMembers)
-      .values({ orgId, userId: recipient.id, role })
-      .onConflictDoNothing()
-      .returning({ userId: schema.orgMembers.userId });
-    if (inserted.length === 0) {
-      throw conflict(`${email} is already in this organization`, 'already_member');
-    }
-    await audit(db, actor, { action: 'org.member_add', orgId, target: `${email} as ${role}` });
+    await db.transaction(async (tx) => {
+      const inserted = await tx
+        .insert(schema.orgMembers)
+        .values({ orgId, userId: recipient.id, role })
+        .onConflictDoNothing()
+        .returning({ userId: schema.orgMembers.userId });
+      if (inserted.length === 0) {
+        throw conflict(`${email} is already in this organization`, 'already_member');
+      }
+      // An org invite left from before they registered is now moot.
+      await tx
+        .delete(schema.invites)
+        .where(
+          and(
+            eq(schema.invites.orgId, orgId),
+            eq(schema.invites.email, email),
+            sql`${schema.invites.projectId} is null`,
+          ),
+        );
+      await audit(tx, actor, { action: 'org.member_add', orgId, target: `${email} as ${role}` });
+    });
     return { outcome: 'added', email, role };
   }
 
@@ -234,6 +251,7 @@ export async function setOrgMemberRole(
 ): Promise<void> {
   await deps.db.transaction(async (tx) => {
     await requireOrgRole(tx, orgId, actor.user.id, 'owner');
+    await lockOrg(tx, orgId);
     const target = await findOrgMember(tx, orgId, userId);
     if (target.role === role) return;
     if (target.role === 'owner' && (await countOrgOwners(tx, orgId)) <= 1) {
@@ -265,28 +283,48 @@ export async function removeOrgMember(
   return deps.db.transaction(async (tx) => {
     const leaving = userId === actor.user.id;
     await requireOrgRole(tx, orgId, actor.user.id, leaving ? 'member' : 'owner');
+    await lockOrg(tx, orgId);
     const target = await findOrgMember(tx, orgId, userId);
     if (target.role === 'owner' && (await countOrgOwners(tx, orgId)) <= 1) {
-      throw forbidden('an organization needs at least one owner', 'owner_required');
+      throw forbidden(
+        leaving
+          ? 'you are the only owner of this organization; make someone else owner first, or delete it'
+          : 'an organization needs at least one owner',
+        'owner_required',
+      );
     }
 
+    // Lock their projects first (the same lock member changes take), then count keyed
+    // owners, so a concurrent change cannot slip between the count and the removal.
+    await tx
+      .select({ id: schema.projects.id })
+      .from(schema.projects)
+      .where(
+        and(
+          eq(schema.projects.orgId, orgId),
+          sql`${schema.projects.id} in (select ${schema.projectMembers.projectId} from ${schema.projectMembers} where ${schema.projectMembers.userId} = ${userId})`,
+        ),
+      )
+      .for('update');
     const memberships = await tx
       .select({
         projectId: schema.projectMembers.projectId,
         projectName: schema.projects.name,
         role: schema.projectMembers.role,
         status: schema.projectMembers.status,
-        owners: sql<number>`(select count(*)::int from ${schema.projectMembers} pm where pm.project_id = ${schema.projects.id} and pm.role = 'owner')`,
+        keyedOwners: sql<number>`(select count(*)::int from ${schema.projectMembers} pm where pm.project_id = ${schema.projects.id} and pm.role = 'owner' and pm.status = 'active')`,
       })
       .from(schema.projectMembers)
       .innerJoin(schema.projects, eq(schema.projects.id, schema.projectMembers.projectId))
-      .where(and(eq(schema.projects.orgId, orgId), eq(schema.projectMembers.userId, userId)))
-      .for('update', { of: schema.projects });
-    const soleOwner = memberships.filter((m) => m.role === 'owner' && m.owners <= 1);
+      .where(and(eq(schema.projects.orgId, orgId), eq(schema.projectMembers.userId, userId)));
+    const soleOwner = memberships.filter(
+      (m) => m.role === 'owner' && m.status === 'active' && m.keyedOwners <= 1,
+    );
     if (soleOwner.length > 0) {
       throw forbidden(
-        `${target.email} is the only owner of ${soleOwner.map((m) => `"${m.projectName}"`).join(', ')}; ` +
-          'make someone else owner first',
+        `${leaving ? 'you are' : `${target.email} is`} the only owner holding the key of ` +
+          `${soleOwner.map((m) => `"${m.projectName}"`).join(', ')}; ` +
+          'make someone else owner there first, or delete those projects',
         'owner_required',
       );
     }
@@ -342,7 +380,9 @@ export async function orgAudit(db: Db | Tx, actor: Actor, orgId: string): Promis
     .select({
       entry: schema.auditLog,
       actorEmail: schema.users.email,
-      projectName: schema.projects.name,
+      projectName: sql<
+        string | null
+      >`coalesce(${schema.projects.name}, ${schema.auditLog.projectName})`,
     })
     .from(schema.auditLog)
     .leftJoin(schema.users, eq(schema.users.id, schema.auditLog.actorId))

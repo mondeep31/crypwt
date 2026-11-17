@@ -136,11 +136,23 @@ describe('organizations', () => {
       code: 'owner_required',
     });
     await bob.api.members.share(carols.id, { email: alice.email, role: 'owner' });
+    // Alice is an owner now but has no key yet: without Carol nobody could ever hand it over.
+    expect(await failure(bob.api.orgs.removeMember(orgId, id(carol)))).toMatchObject({
+      code: 'owner_required',
+    });
+    await carol.vault.fulfilKeyRequests();
     await bob.api.orgs.removeMember(orgId, id(carol));
 
     // With two org owners, either may leave.
     await bob.api.orgs.removeMember(orgId, id(bob));
     expect((await bob.api.orgs.list()).orgs).toEqual([]);
+  });
+
+  it('reports how many owners an org has', async () => {
+    expect((await alice.api.orgs.get(orgId)).ownerCount).toBe(1);
+    await alice.api.orgs.addMember(orgId, { email: bob.email, role: 'owner' });
+    await alice.api.orgs.addMember(orgId, { email: carol.email, role: 'member' });
+    expect(await alice.api.orgs.get(orgId)).toMatchObject({ ownerCount: 2, memberCount: 3 });
   });
 
   it('refuses to delete an org that still has projects', async () => {
@@ -177,9 +189,20 @@ describe('organizations', () => {
     const project = await alice.vault.createProject(orgId, 'p');
     await alice.api.orgs.addMember(orgId, { email: bob.email, role: 'member' });
     await alice.api.projects.remove(project.id);
-    const entries = (await alice.api.orgs.audit(orgId)).entries.map((e) => e.action);
-    // A project's own entries go with it; its deletion stays on the org.
-    expect(entries).toEqual(['project.delete', 'org.member_add', 'project.delete', 'org.create']);
+    const entries = (await alice.api.orgs.audit(orgId)).entries;
+    // A project's history outlives it, still named, alongside its deletion.
+    expect(entries.map((e) => e.action)).toEqual([
+      'project.delete',
+      'org.member_add',
+      'project.create',
+      'project.delete',
+      'project.create',
+      'org.create',
+    ]);
+    expect(entries.filter((e) => e.action === 'project.create').map((e) => e.projectName)).toEqual([
+      'p',
+      'kept',
+    ]);
   });
 
   it('filters projects by org', async () => {
