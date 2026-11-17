@@ -14,6 +14,7 @@ import { schema } from '../db';
 import { audit } from '../lib/audit';
 import { badRequest, conflict, forbidden, notFound } from '../lib/http';
 import { newToken } from '../lib/secrets';
+import { dropSharesOf } from './shares';
 import {
   isLastKeyedOwner,
   LAST_OWNER_MESSAGE,
@@ -253,6 +254,8 @@ export async function removeMember(
           eq(schema.projectMembers.userId, targetUserId),
         ),
       );
+    // Their one-time links into this project stop working with their access.
+    await dropSharesOf(tx, targetUserId, [projectId]);
     const rotationNeeded = target.member.status === 'active';
     if (rotationNeeded) {
       await tx

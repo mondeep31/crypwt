@@ -31,3 +31,23 @@ export async function audit(db: Db | Tx, actor: Actor, event: AuditEvent): Promi
     ip: actor.ip,
   });
 }
+
+/**
+ * A one-time link was opened. Whoever opened it has no account here, so the entry has no
+ * actor; the channel is `link`.
+ */
+export async function auditLinkOpen(
+  db: Db | Tx,
+  event: { projectId: string; target: string | null; ip: string },
+): Promise<void> {
+  await db.insert(schema.auditLog).values({
+    actorId: null,
+    via: 'link',
+    action: 'share.open',
+    projectId: event.projectId,
+    projectName: sql`(select ${schema.projects.name} from ${schema.projects} where ${schema.projects.id} = ${event.projectId})`,
+    orgId: sql`(select ${schema.projects.orgId} from ${schema.projects} where ${schema.projects.id} = ${event.projectId})`,
+    target: event.target,
+    ip: event.ip,
+  });
+}

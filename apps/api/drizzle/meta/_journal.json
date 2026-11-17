@@ -29,6 +29,13 @@
       "when": 1794939663352,
       "tag": "0003_passkeys",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1794946052351,
+      "tag": "0004_secret_shares",
+      "breakpoints": true
     }
   ]
 }

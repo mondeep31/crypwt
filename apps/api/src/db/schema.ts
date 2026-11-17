@@ -252,6 +252,35 @@ export const secretVersions = pgTable(
   (t) => [primaryKey({ columns: [t.secretId, t.version] })],
 );
 
+/**
+ * A one-time share link. The content is encrypted under a key that exists only in the
+ * link's #fragment; the row is deleted when the link is opened, revoked or expires.
+ */
+export const secretShares = pgTable(
+  'secret_shares',
+  {
+    /** Chosen by the creating client so it can be bound into the ciphertext. */
+    id: uuid('id').primaryKey(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    /** Deleting the secret kills its links. */
+    secretId: uuid('secret_id')
+      .notNull()
+      .references(() => secrets.id, { onDelete: 'cascade' }),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    ciphertext: text('ciphertext').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('secret_shares_creator_idx').on(t.createdBy),
+    index('secret_shares_expires_idx').on(t.expiresAt),
+  ],
+);
+
 export const auditLog = pgTable(
   'audit_log',
   {

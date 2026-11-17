@@ -17,6 +17,7 @@ import { badRequest, conflict, forbidden, notFound } from '../lib/http';
 import { newToken } from '../lib/secrets';
 import { lockOrg, requireOrgRole } from './access';
 import { INVITE_TTL_MS, inviteUrl } from './sharing';
+import { dropSharesOf } from './shares';
 
 const orgColumns = {
   org: schema.organizations,
@@ -342,6 +343,7 @@ export async function removeOrgMember(
           ),
         );
     }
+    await dropSharesOf(tx, userId, projectIds);
     const keyed = memberships.filter((m) => m.status === 'active').map((m) => m.projectId);
     if (keyed.length > 0) {
       await tx

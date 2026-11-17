@@ -10,6 +10,7 @@ import { authRoutes } from './routes/auth';
 import { orgRoutes } from './routes/orgs';
 import { projectRoutes } from './routes/projects';
 import { secretRoutes } from './routes/secrets';
+import { shareRoutes } from './routes/shares';
 
 const DEFAULT_BODY_LIMIT = 2 * 1024 * 1024;
 
@@ -68,6 +69,8 @@ export function createApp(deps: Deps) {
   app.route('/v1/account', accountRoutes(deps));
   app.route('/v1/orgs', orgRoutes(deps));
   app.route('/v1/projects/:projectId/secrets', secretRoutes(deps));
+  // Before the project routes: their session check covers all of /v1, and opening a link is public.
+  app.route('/v1', shareRoutes(deps));
   app.route('/v1', projectRoutes(deps));
   app.route('/mcp', mcpRoutes(deps));
 
