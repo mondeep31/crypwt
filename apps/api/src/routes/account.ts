@@ -8,9 +8,11 @@ import {
   updateAccountRequest,
   type ApiTokenInfo,
   type SessionInfo,
+  type UnlockGrant,
 } from '@crypwt/shared';
 import { and, desc, eq, gt, inArray } from 'drizzle-orm';
 import { Hono } from 'hono';
+import { randomBytes } from 'node:crypto';
 import type { AppEnv, Deps, UserRow } from '../context';
 import { schema } from '../db';
 import { audit } from '../lib/audit';
@@ -31,6 +33,8 @@ import { toAccount } from './auth';
 
 const MAX_TOKENS = 25;
 const DAY = 24 * 60 * 60_000;
+/** How long a master-password unlock survives page reloads before the password is needed again. */
+export const UNLOCK_TTL_MS = 10 * 60_000;
 
 function toTokenInfo(row: typeof schema.apiTokens.$inferSelect): ApiTokenInfo {
   return {
@@ -44,7 +48,7 @@ function toTokenInfo(row: typeof schema.apiTokens.$inferSelect): ApiTokenInfo {
 }
 
 export function accountRoutes(deps: Deps) {
-  const { db, config, limiter } = deps;
+  const { db, config, limiter, unlocks } = deps;
   const app = new Hono<AppEnv>();
   app.use('*', requireSession(deps));
 
@@ -106,6 +110,41 @@ export function accountRoutes(deps: Deps) {
       })
       .where(eq(schema.users.id, auth.user.id));
     await audit(db, auth, { action: 'account.recovery_key_rotate' });
+    return c.body(null, 204);
+  });
+
+  // Web unlock window. Redis holds a random key under the session id with a TTL; the browser holds
+  // the account key encrypted under it. When the entry expires the browser's copy is dead.
+  function webSessionId(auth: { via: 'web' | 'cli'; sessionId: string }): string {
+    if (auth.via !== 'web') throw badRequest('unlock windows are for the web dashboard');
+    return auth.sessionId;
+  }
+
+  app.post('/unlock', async (c) => {
+    const sessionId = webSessionId(c.get('auth'));
+    const key = randomBytes(32).toString('base64url');
+    await unlocks.put(sessionId, sealServerSide(config.encryptionKey, key), UNLOCK_TTL_MS);
+    const grant: UnlockGrant = {
+      key,
+      expiresAt: new Date(Date.now() + UNLOCK_TTL_MS).toISOString(),
+      expiresInMs: UNLOCK_TTL_MS,
+    };
+    return c.json(grant);
+  });
+
+  app.get('/unlock', async (c) => {
+    const entry = await unlocks.get(webSessionId(c.get('auth')));
+    if (!entry) return c.json({ grant: null });
+    const grant: UnlockGrant = {
+      key: openServerSide(config.encryptionKey, entry.sealedKey),
+      expiresAt: new Date(Date.now() + entry.ttlMs).toISOString(),
+      expiresInMs: entry.ttlMs,
+    };
+    return c.json({ grant });
+  });
+
+  app.delete('/unlock', async (c) => {
+    await unlocks.delete(webSessionId(c.get('auth')));
     return c.body(null, 204);
   });
 

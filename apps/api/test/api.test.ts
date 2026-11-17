@@ -232,6 +232,50 @@ describe('browser sessions', () => {
     expect(response.headers.get('cache-control')).toBe('no-store');
     expect(response.headers.get('access-control-allow-origin')).toBeNull();
   });
+  it('keeps an unlock window for ten minutes, then forgets its key', async () => {
+    const { cookie } = await webLogin();
+    const call = (method: string) =>
+      h.request('/v1/account/unlock', { method, headers: { cookie, origin: WEB_ORIGIN } });
+    type Grant = { key: string; expiresInMs: number } | null;
+    const current = async () => ((await (await call('GET')).json()) as { grant: Grant }).grant;
+
+    expect(await current()).toBeNull();
+
+    const created = (await (await call('POST')).json()) as NonNullable<Grant>;
+    expect(created.expiresInMs).toBe(10 * 60_000);
+    expect((await current())!.key).toBe(created.key);
+
+    // A new unlock replaces the key, so a copy stored under the old one is dead.
+    const renewed = (await (await call('POST')).json()) as NonNullable<Grant>;
+    expect(renewed.key).not.toBe(created.key);
+
+    h.advanceUnlockClock(9 * 60_000);
+    expect((await current())!.expiresInMs).toBeLessThanOrEqual(60_000);
+    h.advanceUnlockClock(60_000);
+    expect(await current()).toBeNull();
+
+    await call('POST');
+    expect((await call('DELETE')).status).toBe(204);
+    expect(await current()).toBeNull();
+  });
+
+  it('ends the unlock window on logout', async () => {
+    const { cookie } = await webLogin();
+    const headers = { cookie, origin: WEB_ORIGIN };
+    await h.request('/v1/account/unlock', { method: 'POST', headers });
+    const [session] = await h.db
+      .select()
+      .from(schema.sessions)
+      .where(eq(schema.sessions.kind, 'web'));
+    expect(await h.unlocks.get(session!.id)).not.toBeNull();
+    await h.request('/v1/auth/logout', { method: 'POST', headers });
+    expect(await h.unlocks.get(session!.id)).toBeNull();
+  });
+
+  it('offers unlock windows to browser sessions only', async () => {
+    const alice = await h.signUp('alice@example.com');
+    expect((await failure(alice.api.account.createUnlockGrant())).status).toBe(400);
+  });
 });
 
 describe('secrets', () => {

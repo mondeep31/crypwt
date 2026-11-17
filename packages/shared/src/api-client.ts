@@ -35,6 +35,7 @@ import type {
   SecretVersionMeta,
   SecretWithValue,
   SessionInfo,
+  UnlockGrant,
   ShareResponse,
   SignupMode,
 } from './types';
@@ -127,6 +128,10 @@ export function createApiClient(options: ApiClientOptions) {
       changePassword: (body: ChangePasswordRequest) => post<void>('/v1/account/password', body),
       rotateRecoveryKey: (body: RotateRecoveryKeyRequest) =>
         post<void>('/v1/account/recovery-key', body),
+      /** Starts a fresh unlock window for this browser session; the previous key stops working. */
+      createUnlockGrant: () => post<UnlockGrant>('/v1/account/unlock'),
+      unlockGrant: () => get<{ grant: UnlockGrant | null }>('/v1/account/unlock'),
+      endUnlockGrant: () => request<void>('DELETE', '/v1/account/unlock'),
       sessions: () => get<{ sessions: SessionInfo[] }>('/v1/account/sessions'),
       revokeSession: (id: string) => request<void>('DELETE', `/v1/account/sessions/${id}`),
       totpSetup: () => post<{ secret: string; uri: string }>('/v1/account/totp/setup'),

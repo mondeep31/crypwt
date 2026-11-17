@@ -8,6 +8,7 @@ import { createApp } from '../src/app';
 import type { Config } from '../src/config';
 import { schema, type Db } from '../src/db';
 import { RateLimiter } from '../src/lib/rate-limit';
+import { memoryUnlockStore } from '../src/lib/unlock-store';
 
 export const WEB_ORIGIN = 'https://vault.test';
 export const PASSWORD = 'correct horse battery staple';
@@ -45,6 +46,7 @@ export async function createHarness(overrides: Partial<Config> = {}, limiter?: R
     port: 0,
     host: '127.0.0.1',
     databaseUrl: 'pglite',
+    redisUrl: 'memory',
     webOrigin: WEB_ORIGIN,
     encryptionKey: Buffer.alloc(32, 7),
     allowOpenSignup: false,
@@ -54,10 +56,13 @@ export async function createHarness(overrides: Partial<Config> = {}, limiter?: R
     ...overrides,
   };
   const activeLimiter = limiter ?? new Unlimited();
+  let clock = 0;
+  const unlocks = memoryUnlockStore(() => Date.now() + clock);
   const app = createApp({
     db,
     config,
     limiter: activeLimiter,
+    unlocks,
     mailer: { sendInvite: async () => false },
   });
 
@@ -136,6 +141,11 @@ export async function createHarness(overrides: Partial<Config> = {}, limiter?: R
     mcp,
     callTool,
     sentInvites,
+    unlocks,
+    /** Moves the unlock store's clock forward, to test expiry without waiting. */
+    advanceUnlockClock: (ms: number) => {
+      clock += ms;
+    },
     close: async () => {
       activeLimiter.stop();
       await pg.close();

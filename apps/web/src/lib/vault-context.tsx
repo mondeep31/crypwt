@@ -1,6 +1,14 @@
 'use client';
 
-import { createAccount, derivePasswordKeys, unwrapAccountKey, wipe } from '@crypwt/crypto';
+import {
+  createAccount,
+  decrypt,
+  derivePasswordKeys,
+  encrypt,
+  fromBase64Url,
+  unwrapAccountKey,
+  wipe,
+} from '@crypwt/crypto';
 import {
   ApiError,
   createApiClient,
@@ -23,15 +31,91 @@ import {
 /** Same origin: the Next.js proxy forwards `/api` to the API server. */
 export const api: ApiClient = createApiClient({ baseUrl: '/api' });
 
-const IDLE_LOCK_MS = 15 * 60_000;
 const SYNC_INTERVAL_MS = 60_000;
+/** Fallback when the server cannot be asked; the server's own window is 10 minutes too. */
+const UNLOCK_WINDOW_MS = 10 * 60_000;
+const EXPIRY_CHECK_MS = 5_000;
+
+/**
+ * Keeps the vault open across reloads for the server's unlock window.
+ * The browser stores the account key encrypted under a key that only the server holds,
+ * and the server erases that key when the window ends, so the stored copy goes dead with it.
+ */
+const STORAGE_KEY = 'crypwt.unlock';
+const unlockContext = (userId: string) => `crypwt:web-unlock:${userId}`;
+
+function readStored(userId: string): string | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { userId?: string; sealed?: string };
+    return parsed.userId === userId && typeof parsed.sealed === 'string' ? parsed.sealed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStored(userId: string, sealed: string): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ userId, sealed }));
+  } catch {
+    // Storage unavailable: the vault still works, it just will not survive a reload.
+  }
+}
+
+function clearStored(): void {
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+/** Starts a new server-side unlock window and stores the account key under its key. */
+async function rememberUnlock(account: Account, vault: Vault): Promise<number> {
+  try {
+    const grant = await api.account.createUnlockGrant();
+    const key = fromBase64Url(grant.key);
+    const accountKey = vault.exportAccountKey();
+    writeStored(account.id, encrypt(key, accountKey, unlockContext(account.id)));
+    wipe(key, accountKey);
+    return Date.now() + grant.expiresInMs;
+  } catch {
+    clearStored();
+    return Date.now() + UNLOCK_WINDOW_MS;
+  }
+}
+
+/** Reopens the vault after a reload if the server says the unlock window is still open. */
+async function resumeUnlock(account: Account): Promise<{ vault: Vault; until: number } | null> {
+  const sealed = readStored(account.id);
+  if (!sealed) return null;
+  try {
+    const { grant } = await api.account.unlockGrant();
+    if (!grant) {
+      clearStored();
+      return null;
+    }
+    const key = fromBase64Url(grant.key);
+    const accountKey = decrypt(key, sealed, unlockContext(account.id));
+    wipe(key);
+    return {
+      vault: Vault.fromAccountKey(api, account, accountKey),
+      until: Date.now() + grant.expiresInMs,
+    };
+  } catch {
+    clearStored();
+    return null;
+  }
+}
 
 type State =
   | { status: 'loading' }
   | { status: 'anonymous' }
-  /** A valid session, but the keys are not in memory (page reload or auto-lock). */
+  /** A valid session, but the keys are not in memory (unlock window ended, or locked by hand). */
   | { status: 'locked'; account: Account }
-  | { status: 'unlocked'; account: Account; vault: Vault };
+  /** `until` is when the server-side unlock window ends, in local time. */
+  | { status: 'unlocked'; account: Account; vault: Vault; until: number };
 
 interface VaultContext {
   state: State;
@@ -72,13 +156,6 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const stateRef = useRef(state);
   stateRef.current = state;
 
-  useEffect(() => {
-    api.account
-      .get()
-      .then((account) => setState({ status: 'locked', account }))
-      .catch(() => setState({ status: 'anonymous' }));
-  }, []);
-
   const sync = useCallback(async () => {
     const current = stateRef.current;
     if (current.status !== 'unlocked') return;
@@ -88,18 +165,49 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
         current.vault.lock();
+        clearStored();
         setState({ status: 'anonymous' });
       }
     }
   }, []);
 
   const open = useCallback(
-    (account: Account, vault: Vault) => {
-      setState({ status: 'unlocked', account, vault });
-      stateRef.current = { status: 'unlocked', account, vault };
+    (account: Account, vault: Vault, until: number) => {
+      const next: State = { status: 'unlocked', account, vault, until };
+      setState(next);
+      stateRef.current = next;
       void sync();
     },
     [sync],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    api.account
+      .get()
+      .then(async (account) => {
+        const resumed = await resumeUnlock(account);
+        if (cancelled) {
+          resumed?.vault.lock();
+          return;
+        }
+        if (resumed) open(account, resumed.vault, resumed.until);
+        else setState({ status: 'locked', account });
+      })
+      .catch(() => {
+        if (!cancelled) setState({ status: 'anonymous' });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  /** Opens the vault after the master password was entered, starting a new unlock window. */
+  const openWithPassword = useCallback(
+    async (account: Account, vault: Vault) => {
+      open(account, vault, await rememberUnlock(account, vault));
+    },
+    [open],
   );
 
   const login = useCallback(
@@ -114,9 +222,9 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       });
       const accountKey = unwrapAccountKey(kek, account.wrappedAccountKey);
       wipe(kek);
-      open(account, Vault.fromAccountKey(api, account, accountKey));
+      await openWithPassword(account, Vault.fromAccountKey(api, account, accountKey));
     },
-    [open],
+    [openWithPassword],
   );
 
   const register = useCallback(
@@ -135,24 +243,26 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         inviteToken,
         client: 'web',
       });
-      open(account, Vault.fromAccountKey(api, account, keys.accountKey));
+      await openWithPassword(account, Vault.fromAccountKey(api, account, keys.accountKey));
       return keys.recoveryKey;
     },
-    [open],
+    [openWithPassword],
   );
 
   const unlock = useCallback(
     async (password: string) => {
       const account = await api.account.get();
-      open(account, await Vault.unlock(api, account, password));
+      await openWithPassword(account, await Vault.unlock(api, account, password));
     },
-    [open],
+    [openWithPassword],
   );
 
   const lock = useCallback(() => {
     const current = stateRef.current;
     if (current.status !== 'unlocked') return;
     current.vault.lock();
+    clearStored();
+    void api.account.endUnlockGrant().catch(() => undefined);
     setPendingShares([]);
     setState({ status: 'locked', account: current.account });
   }, []);
@@ -160,6 +270,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(async () => {
     const current = stateRef.current;
     if (current.status === 'unlocked') current.vault.lock();
+    clearStored();
     await api.auth.logout().catch(() => undefined);
     setPendingShares([]);
     setState({ status: 'anonymous' });
@@ -197,21 +308,23 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(timer);
   }, [state.status, sync]);
 
-  // Drop the keys after a period without input.
+  // Drop the keys when the unlock window ends. Timers are throttled in background tabs,
+  // so also check on a short interval and whenever the tab comes back into view.
+  const until = state.status === 'unlocked' ? state.until : null;
   useEffect(() => {
-    if (state.status !== 'unlocked') return;
-    let timer = setTimeout(lock, IDLE_LOCK_MS);
-    const reset = () => {
-      clearTimeout(timer);
-      timer = setTimeout(lock, IDLE_LOCK_MS);
+    if (until === null) return;
+    const check = () => {
+      if (Date.now() >= until) lock();
     };
-    const events = ['pointerdown', 'keydown'] as const;
-    for (const event of events) window.addEventListener(event, reset, { passive: true });
+    const timer = setTimeout(check, Math.max(0, until - Date.now()));
+    const interval = setInterval(check, EXPIRY_CHECK_MS);
+    document.addEventListener('visibilitychange', check);
     return () => {
       clearTimeout(timer);
-      for (const event of events) window.removeEventListener(event, reset);
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', check);
     };
-  }, [state.status, lock]);
+  }, [until, lock]);
 
   const value = useMemo<VaultContext>(
     () => ({

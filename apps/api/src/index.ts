@@ -6,6 +6,7 @@ import { loadConfig } from './config';
 import { connect, schema } from './db';
 import { createMailer } from './lib/mailer';
 import { RateLimiter } from './lib/rate-limit';
+import { connectUnlockStore } from './lib/unlock-store';
 
 // `src/index.ts` and the bundled `dist/index.js` both sit one level below the package root.
 const MIGRATIONS_DIR = fileURLToPath(new URL('../drizzle', import.meta.url));
@@ -13,8 +14,9 @@ const MIGRATIONS_DIR = fileURLToPath(new URL('../drizzle', import.meta.url));
 async function main() {
   const config = loadConfig();
   const { db, close } = await connect(config.databaseUrl, MIGRATIONS_DIR);
+  const unlocks = await connectUnlockStore(config.redisUrl);
   const limiter = new RateLimiter();
-  const app = createApp({ db, config, mailer: createMailer(config), limiter });
+  const app = createApp({ db, config, mailer: createMailer(config), limiter, unlocks });
 
   const purge = async () => {
     const now = new Date();
@@ -35,7 +37,7 @@ async function main() {
   const shutdown = () => {
     server.close(() => {
       limiter.stop();
-      void close().finally(() => process.exit(0));
+      void Promise.allSettled([close(), unlocks.close()]).finally(() => process.exit(0));
     });
     setTimeout(() => process.exit(1), 10_000).unref();
   };

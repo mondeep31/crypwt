@@ -66,7 +66,7 @@ const invalidCredentials = () =>
   unauthorized('email or password is incorrect', 'invalid_credentials');
 
 export function authRoutes(deps: Deps) {
-  const { db, config, limiter } = deps;
+  const { db, config, limiter, unlocks } = deps;
   const app = new Hono<AppEnv>();
 
   app.use('*', async (c, next) => {
@@ -261,8 +261,13 @@ export function authRoutes(deps: Deps) {
 
   app.post('/logout', async (c) => {
     const token = bearerToken(c) ?? getCookie(c, cookieName(config));
-    if (token)
-      await db.delete(schema.sessions).where(eq(schema.sessions.tokenHash, hashToken(token)));
+    if (token) {
+      const ended = await db
+        .delete(schema.sessions)
+        .where(eq(schema.sessions.tokenHash, hashToken(token)))
+        .returning({ id: schema.sessions.id });
+      for (const { id } of ended) await unlocks.delete(id);
+    }
     clearSessionCookie(c, config);
     return c.body(null, 204);
   });

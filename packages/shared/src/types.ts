@@ -34,6 +34,16 @@ export interface RecoverStartResponse {
   recoveryWrappedAccountKey: string;
 }
 
+/**
+ * Server half of a web unlock: a key that opens the browser's stored copy of the account key.
+ * `expiresInMs` is relative so the client's clock does not matter.
+ */
+export interface UnlockGrant {
+  key: string;
+  expiresAt: string;
+  expiresInMs: number;
+}
+
 export interface SessionInfo {
   id: string;
   kind: 'web' | 'cli';

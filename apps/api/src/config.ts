@@ -10,6 +10,8 @@ const schema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
   HOST: z.string().default('0.0.0.0'),
   DATABASE_URL: z.string().min(1),
+  /** Holds short-lived state such as web unlock windows. */
+  REDIS_URL: z.string().min(1),
   /** Public origin of the dashboard. Used for the CSRF origin check and invite links. */
   WEB_ORIGIN: z.url().transform((v) => new URL(v).origin),
   /** 32 random bytes, base64. Encrypts server-held data such as account 2FA seeds. */
@@ -40,6 +42,7 @@ export interface Config {
   port: number;
   host: string;
   databaseUrl: string;
+  redisUrl: string;
   webOrigin: string;
   encryptionKey: Buffer;
   allowOpenSignup: boolean;
@@ -63,6 +66,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     port: v.PORT,
     host: v.HOST,
     databaseUrl: v.DATABASE_URL,
+    redisUrl: v.REDIS_URL,
     webOrigin: v.WEB_ORIGIN,
     encryptionKey: v.APP_ENCRYPTION_KEY,
     allowOpenSignup: v.ALLOW_OPEN_SIGNUP,

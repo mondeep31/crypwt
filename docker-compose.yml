@@ -19,6 +19,19 @@ services:
       timeout: 3s
       retries: 20
 
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    # Only short-lived unlock windows live here; nothing needs to survive a restart.
+    command: ['redis-server', '--save', '', '--appendonly', 'no']
+    ports:
+      - '127.0.0.1:6379:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   api:
     build:
       context: .
@@ -27,9 +40,12 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       NODE_ENV: production
       DATABASE_URL: postgres://crypwt:${POSTGRES_PASSWORD}@db:5432/crypwt
+      REDIS_URL: redis://redis:6379
       WEB_ORIGIN: ${WEB_ORIGIN:?set WEB_ORIGIN in .env}
       APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?set APP_ENCRYPTION_KEY in .env}
       ALLOW_OPEN_SIGNUP: ${ALLOW_OPEN_SIGNUP:-false}

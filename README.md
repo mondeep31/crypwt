@@ -2,7 +2,7 @@
 
 A self-hosted vault for passwords, API keys, environment files, SSH keys and MFA seeds, organised into organizations and projects and shared by email address.
 
-- **Dashboard** (Next.js), **CLI** (`crypwt`) and **API** (Hono + Postgres).
+- **Dashboard** (Next.js), **CLI** (`crypwt`) and **API** (Hono + Postgres + Redis).
 - **Hosted MCP endpoint** so an agent can list what you have and share projects, without ever seeing a value.
 - **End-to-end encrypted**: values are encrypted on your device. The server stores ciphertext and cannot read it.
 
@@ -123,7 +123,8 @@ Known limits, stated plainly:
 ```sh
 npm ci
 docker run -d --name crypwt-pg -e POSTGRES_USER=crypwt -e POSTGRES_PASSWORD=dev -e POSTGRES_DB=crypwt -p 5432:5432 postgres:17-alpine
-cp .env.example .env    # set APP_ENCRYPTION_KEY and DATABASE_URL=postgres://crypwt:dev@localhost:5432/crypwt
+docker run -d --name crypwt-redis -p 6379:6379 redis:7.4-alpine
+cp .env.example .env    # set APP_ENCRYPTION_KEY, DATABASE_URL=postgres://crypwt:dev@localhost:5432/crypwt and REDIS_URL=redis://localhost:6379
 npm run dev:api         # http://localhost:4000
 npm run dev:web         # http://localhost:3000
 npm test && npm run typecheck && npm run lint
@@ -137,4 +138,4 @@ npm test && npm run typecheck && npm run lint
 | `apps/web`        | Dashboard.                                                          |
 | `apps/cli`        | `crypwt` command.                                                   |
 
-API tests run against an in-process Postgres (PGlite), so `npm test` needs no database.
+API tests run against an in-process Postgres (PGlite), and an in-memory stand-in for Redis, so `npm test` needs neither.

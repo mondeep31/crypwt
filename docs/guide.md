@@ -84,7 +84,7 @@ On narrow screens the sidebar becomes a drawer behind the menu button.
 
 Destructive actions (removing people, deleting secrets, projects or orgs) always ask in a dialog first. Deleting a project or org requires typing its name.
 
-The vault locks after 15 minutes without input, and on every page reload; unlock with your master password.
+Entering your master password unlocks the vault for 10 minutes, including across page reloads and new tabs. The window is kept on the server, in Redis: the browser stores only an encrypted copy of your key, and the server erases the key that opens it when the 10 minutes are up, when you lock the vault, or when you log out. After that, unlock with your master password again.
 
 ## Secret types
 
