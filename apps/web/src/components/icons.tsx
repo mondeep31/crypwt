@@ -181,6 +181,12 @@ const TYPE_ICONS: Record<string, (p: P) => ReactNode> = {
   note: NoteIcon,
 };
 
+export const PaperclipIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="m21 11.5-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6L15.1 7" />
+  </Icon>
+);
+
 export function SecretTypeIcon({ type, ...props }: P & { type: string }) {
   const Component = TYPE_ICONS[type] ?? BoxIcon;
   return <Component {...props} />;

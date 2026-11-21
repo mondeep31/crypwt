@@ -14,11 +14,13 @@ import {
 } from '@crypwt/shared';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, errorMessage, useUnlocked } from '@/lib/vault-context';
+import { Attachments } from './attachments';
 import { useConfirm } from './dialog';
 import {
   AlertIcon,
   ChevronRightIcon,
   KeyIcon,
+  PaperclipIcon,
   PlusIcon,
   SearchIcon,
   SecretTypeIcon,
@@ -237,6 +239,7 @@ function SecretDetail({
       {secret.payload.notes && (
         <p className="whitespace-pre-wrap text-[13px] text-muted">{secret.payload.notes}</p>
       )}
+      <Attachments project={project} secretId={meta.id} canWrite={canWrite} onChanged={onChanged} />
       <div className="flex items-center justify-between border-t border-line pt-3">
         <span className="text-[12px] text-faint">
           Version {secret.version} · updated {new Date(secret.updatedAt).toLocaleDateString()}
@@ -401,7 +404,18 @@ export function SecretsTab({ project }: { project: Project }) {
                         <SecretTypeIcon type={meta.type} />
                       </span>
                       <span className="min-w-0">
-                        <span className="block truncate font-semibold">{meta.label}</span>
+                        <span className="flex items-center gap-2">
+                          <span className="truncate font-semibold">{meta.label}</span>
+                          {(meta.attachmentCount ?? 0) > 0 && (
+                            <span
+                              className="flex shrink-0 items-center gap-0.5 text-[11px] text-faint"
+                              title={`${meta.attachmentCount} attached file${meta.attachmentCount === 1 ? '' : 's'}`}
+                            >
+                              <PaperclipIcon width={12} height={12} />
+                              {meta.attachmentCount}
+                            </span>
+                          )}
+                        </span>
                         {ssh && (
                           <span className="block">
                             <SshKeyBadge summary={ssh} />
