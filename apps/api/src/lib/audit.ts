@@ -20,6 +20,7 @@ export async function audit(db: Db | Tx, actor: Actor, event: AuditEvent): Promi
       : null);
   await db.insert(schema.auditLog).values({
     actorId: actor.user.id,
+    actorEmail: actor.user.email,
     via: actor.via,
     action: event.action,
     projectId: event.projectId ?? null,

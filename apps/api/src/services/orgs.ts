@@ -415,7 +415,8 @@ export async function orgAudit(
   const rows = await db
     .select({
       entry: log,
-      actorEmail: schema.users.email,
+      // A deleted account's events keep the email it had.
+      actorEmail: sql<string | null>`coalesce(${schema.users.email}, ${log.actorEmail})`,
       projectName: sql<string | null>`coalesce(${schema.projects.name}, ${log.projectName})`,
     })
     .from(log)

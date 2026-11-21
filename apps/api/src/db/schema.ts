@@ -34,6 +34,8 @@ export const users = pgTable('users', {
   confirmAgentShares: boolean('confirm_agent_shares').notNull().default(false),
   failedLogins: integer('failed_logins').notNull().default(0),
   lockedUntil: timestamp('locked_until', { withTimezone: true }),
+  /** Set by an instance admin. A disabled account cannot sign in or use its tokens. */
+  disabledAt: timestamp('disabled_at', { withTimezone: true }),
   createdAt: createdAt(),
 });
 
@@ -286,6 +288,8 @@ export const auditLog = pgTable(
   {
     id: uuid('id').primaryKey().defaultRandom(),
     actorId: uuid('actor_id').references(() => users.id, { onDelete: 'set null' }),
+    /** The actor's email when the event happened; survives account deletion. */
+    actorEmail: text('actor_email'),
     via: text('via').notNull(),
     action: text('action').notNull(),
     /** Kept when the project is deleted, so the org log still holds its history. */
