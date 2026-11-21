@@ -9,6 +9,7 @@ A reference for everything crypwt does: the organization and project model, the 
 - [SSH keys](#ssh-keys)
 - [Passkeys](#passkeys)
 - [Sharing and key handover](#sharing-and-key-handover)
+- [Attachments](#attachments)
 - [One-time share links](#one-time-share-links)
 - [Removing people and key rotation](#removing-people-and-key-rotation)
 - [Instance administration](#instance-administration)
@@ -157,6 +158,17 @@ Org invites work the same way: an org owner adds an email as `owner` or `member`
 
 **Verifying keys**: the server distributes public keys. For sensitive projects compare the key fingerprint shown in Members, Settings or `crypwt whoami` with the person out of band.
 
+## Attachments
+
+Keep files with a secret: a certificate bundle, a service-account JSON, a recovery PDF.
+
+- Open a secret and use **Add file** under _Attachments_, or run `crypwt secret attach <label> <file>`. Editors and owners can add and delete files; viewers can list and download them.
+- Each file is encrypted in your browser or CLI under its own random key, and so are its name and type. That file key is wrapped under the project key. The server stores only ciphertext and the wrapped key; it never sees a file's contents or name, only its size.
+- A file is bound to its project, secret and id, so its ciphertext cannot be moved to another secret or swapped with another file.
+- Limits: 5 MiB per file, 20 files per secret, 200 MiB of files per project.
+- On key rotation only the small file keys are re-wrapped under the new project key; the files themselves are not re-encrypted. Deleting a secret deletes its files.
+- Downloads are decrypted in your browser and saved directly; nothing is uploaded in the clear. The audit log records `attachment.add`, `attachment.read` and `attachment.delete` with the secret's label.
+
 ## One-time share links
 
 Send a secret to someone outside crypwt, for example a contractor or a vendor. The recipient does not need an account.
@@ -171,7 +183,7 @@ Send a secret to someone outside crypwt, for example a contractor or a vendor. T
 
 ## Removing people and key rotation
 
-- Removing someone from a project, or someone leaving, flags the project. The next project owner client replaces the project key and re-encrypts every stored version, all in one transaction.
+- Removing someone from a project, or someone leaving, flags the project. The next project owner client replaces the project key, re-encrypts every stored version and re-wraps every attachment's file key, all in one transaction.
 - Removing someone from an **organization** also removes them from every project in it, and flags each project they held a key for. It is refused while they are the only keyed owner of a project there; make someone else owner first, or delete that project.
 - Rotation stops a removed member from decrypting anything new. They may have kept what they saw, so change any secret they had access to.
 
@@ -234,6 +246,10 @@ crypwt org webhook rm 3f2a9c1e
 crypwt secret set db-root
 crypwt secret get db-root -f password
 crypwt secret share db-root --expires 1h          # one-time link; 1h | 1d | 7d
+crypwt secret attach tls ./ca-bundle.pem          # encrypt and attach a file (up to 5 MiB)
+crypwt secret files tls                           # NAME SIZE ADDED
+crypwt secret file tls ca-bundle.pem -o ./ca.pem  # decrypt; default ./<name>, --force to overwrite
+crypwt secret detach tls ca-bundle.pem
 crypwt env push .env && crypwt run -- npm start
 crypwt ssh add deploy ~/.ssh/id_ed25519        # validates, prints type and fingerprint
 crypwt ssh get deploy -o ./deploy_key
@@ -290,7 +306,7 @@ The log belongs to the organization and only **org owners** can read it, on the 
 - A deleted project's events stay in the log under its name, listed under **Deleted projects** in the project filter.
 - An org owner sees an **Audit log** link on each project page, which opens the log filtered to that project.
 
-Recorded actions include `org.create`, `org.member_add`, `org.webhook_add`, `org.webhook_remove`, `org.member_remove`, `org.member_role`, `org.invite`, `project.create`, `project.update`, `project.delete`, `member.share`, `member.invite`, `member.remove`, `member.role`, `member.key_handover`, `project.rotate_key`, `secret.create`, `secret.update`, `secret.rename`, `secret.read`, `secret.read_many`, `secret.delete`, and `admin.user_delete` or `account.delete` when a member's account is deleted. A deleted person's entries keep their email address.
+Recorded actions include `org.create`, `org.member_add`, `org.webhook_add`, `org.webhook_remove`, `org.member_remove`, `org.member_role`, `org.invite`, `project.create`, `project.update`, `project.delete`, `member.share`, `member.invite`, `member.remove`, `member.role`, `member.key_handover`, `project.rotate_key`, `secret.create`, `secret.update`, `secret.rename`, `secret.read`, `secret.read_many`, `secret.delete`, `attachment.add`, `attachment.read`, `attachment.delete`, and `admin.user_delete` or `account.delete` when a member's account is deleted. A deleted person's entries keep their email address.
 
 ## Notifications and webhooks
 
