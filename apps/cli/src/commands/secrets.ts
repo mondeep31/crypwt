@@ -7,6 +7,7 @@ import {
 } from '@crypwt/crypto';
 import {
   formatDotenv,
+  hasTag,
   sshKeySummary,
   isEnvKey,
   parseDotenv,
@@ -15,6 +16,7 @@ import {
   secretType,
   type DecryptedSecret,
   type Project,
+  type SecretMeta,
   type SecretPayload,
   type Vault,
 } from '@crypwt/shared';
@@ -98,8 +100,10 @@ async function upsert(
   if (existing.type !== type) {
     throw new CliError(`"${label}" already exists with type ${existing.type}`);
   }
+  const current = await vault.readSecret(project, existing.id);
+  // Tags and the rotation interval are kept unless the builder replaces them.
   await vault.updateSecret(project, existing, {
-    payload: build(await vault.readSecret(project, existing.id)),
+    payload: { ...current.payload, ...build(current) },
   });
   return 'updated';
 }
@@ -111,6 +115,13 @@ interface SetOptions {
   stdin?: string;
   generate?: string[];
   note?: string;
+  tag?: string[];
+}
+
+interface ListOptions {
+  tag?: string;
+  tags?: boolean;
+  starred?: boolean;
 }
 
 export function registerSecretCommands(program: Command): void {
@@ -139,17 +150,66 @@ export function registerSecretCommands(program: Command): void {
     .command('list')
     .alias('ls')
     .description('list labels and types')
-    .action(async () => {
-      const { api } = await openApi();
-      const project = await findProject(api, projectOf());
-      const { secrets } = await api.secrets.list(project.id);
+    .option('--tag <tag>', 'only secrets with this tag (decrypts to check)')
+    .option('-T, --tags', "decrypt to show each secret's tags")
+    .option('-s, --starred', 'only your starred secrets')
+    .action(async (opts: ListOptions) => {
+      let rows: (SecretMeta & { tags?: string[] })[];
+      // Tags are inside the encrypted payload, so filtering or showing them needs the vault.
+      if (opts.tag !== undefined || opts.tags) {
+        const vault = await openVault();
+        const project = await findProject(vault.api, projectOf());
+        const all = await vault.readAll(project);
+        rows = all
+          .filter((s) => opts.tag === undefined || hasTag(s.payload, opts.tag))
+          .map(({ payload, ...meta }) => ({ ...meta, tags: payload.tags }));
+      } else {
+        const { api } = await openApi();
+        const project = await findProject(api, projectOf());
+        rows = (await api.secrets.list(project.id)).secrets;
+      }
+      if (opts.starred) rows = rows.filter((s) => s.favorite);
+
+      const showStar = rows.some((s) => s.favorite);
+      const showTags = rows.some((s) => s.tags?.length);
       out(
         table(
-          secrets.map((s) => [s.label, s.type, `v${s.version}`, s.updatedAt.slice(0, 10)]),
-          ['LABEL', 'TYPE', 'VERSION', 'UPDATED'],
+          rows.map((s) => [
+            ...(showStar ? [s.favorite ? '*' : ''] : []),
+            s.label,
+            s.type,
+            `v${s.version}`,
+            s.updatedAt.slice(0, 10),
+            ...(showTags ? [(s.tags ?? []).join(', ')] : []),
+          ]),
+          [
+            ...(showStar ? [' '] : []),
+            'LABEL',
+            'TYPE',
+            'VERSION',
+            'UPDATED',
+            ...(showTags ? ['TAGS'] : []),
+          ],
         ),
       );
     });
+
+  for (const [name, starred] of [
+    ['star', true],
+    ['unstar', false],
+  ] as const) {
+    secret
+      .command(`${name} <label>`)
+      .description(starred ? 'mark a secret as a favourite (just for you)' : 'remove the star')
+      .action(async (label: string) => {
+        const { api } = await openApi();
+        const project = await findProject(api, projectOf());
+        const meta = await findSecret(api, project, label);
+        if (starred) await api.secrets.favorite(project.id, meta.id);
+        else await api.secrets.unfavorite(project.id, meta.id);
+        info(`${starred ? 'Starred' : 'Unstarred'} "${label}".`);
+      });
+  }
 
   secret
     .command('set <label>')
@@ -164,6 +224,7 @@ export function registerSecretCommands(program: Command): void {
     .option('--stdin <key>', 'read a field from standard input')
     .option('-g, --generate <key[:length]>', 'fill a field with a random password', collect)
     .option('--note <text>', 'free text stored encrypted with the secret')
+    .option('--tag <tag>', 'tag the secret (repeatable; replaces existing tags)', collect)
     .action(async (label: string, opts: SetOptions) => {
       const vault = await openVault();
       const project = await findProject(vault.api, projectOf());
@@ -203,15 +264,22 @@ export function registerSecretCommands(program: Command): void {
           if (answer) fields[field.key] = answer;
         }
       }
-      if (Object.keys(fields).length === 0 && !previous && opts.note === undefined) {
+      if (
+        Object.keys(fields).length === 0 &&
+        !previous &&
+        opts.note === undefined &&
+        opts.tag === undefined
+      ) {
         throw new CliError(
           definition.freeform ? 'pass at least one --field key=value' : 'no field values given',
         );
       }
 
       const payload: SecretPayload = {
+        ...previous?.payload,
         fields: { ...previous?.payload.fields, ...fields },
         notes: opts.note ?? previous?.payload.notes,
+        tags: opts.tag ?? previous?.payload.tags,
       };
       if (existing) await vault.updateSecret(project, existing, { payload });
       else await vault.createSecret(project, { label, type, payload });
