@@ -7,6 +7,7 @@ A reference for everything crypwt does: the organization and project model, the 
 - [Roles and permissions](#roles-and-permissions)
 - [Dashboard](#dashboard)
 - [Secret types](#secret-types)
+- [Tags and favourites](#tags-and-favourites)
 - [SSH keys](#ssh-keys)
 - [Passkeys](#passkeys)
 - [Sharing and key handover](#sharing-and-key-handover)
@@ -118,6 +119,25 @@ Entering your master password unlocks the vault for 10 minutes, including across
 | `custom`  | any fields                                   | Any unknown type id behaves the same |
 
 Bold fields are required.
+
+## Tags and favourites
+
+**Tags** group secrets across types, for example `prod`, `billing` or `rotate-q3`.
+
+- Add them in the secret editor: type a tag and press Enter or a comma; the x on a chip removes it. Tags already used in the project are suggested. Up to 20 per secret, 40 characters each.
+- Tags are compared without regard to case: `Prod` and `prod` are one tag, kept with the first spelling. Blank and repeated tags are dropped.
+- Tags are stored **inside the encrypted secret**, next to the fields. The server never sees them, so changing them creates a new version, and filtering by tag happens in your browser or CLI after decrypting.
+- In the secrets list, tags show under each label. Pick one in the tag filter next to the search box (it is kept in the page URL as `?tag=`); the search box also matches tags.
+- The editor also takes an optional **Rotate every N days**, stored encrypted with the tags.
+
+**Favourites** are personal: the star on a row marks a secret for you only, and **Favourites** shows just the starred ones. Starred secrets are listed first. Stars are stored on the server against your account and the secret's id (labels are already visible to it); they are removed with the secret and are not recorded in the audit log.
+
+```sh
+crypwt secret set db-root --tag prod --tag db   # replaces the tags; omit --tag to keep them
+crypwt secret list --tag prod                   # decrypts to filter; -T shows a TAGS column
+crypwt secret star db-root                      # unstar to undo
+crypwt secret list --starred
+```
 
 ## SSH keys
 
@@ -349,6 +369,9 @@ crypwt org webhook rm 3f2a9c1e
 # secrets
 crypwt secret set db-root
 crypwt secret get db-root -f password
+crypwt secret set db-root --tag prod              # repeatable; replaces the secret's tags
+crypwt secret list --tag prod                     # also: -T (show tags), --starred
+crypwt secret star db-root                        # unstar to undo; stars are just for you
 crypwt secret share db-root --expires 1h          # one-time link; 1h | 1d | 7d
 crypwt secret attach tls ./ca-bundle.pem          # encrypt and attach a file (up to 5 MiB)
 crypwt secret files tls                           # NAME SIZE ADDED
