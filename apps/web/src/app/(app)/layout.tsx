@@ -9,7 +9,7 @@ import { Button, cx } from '@/components/ui';
 import { OrgProvider, useOrgs } from '@/lib/org-context';
 import { errorMessage, useVault } from '@/lib/vault-context';
 
-/** Shares an agent created while the account is set to confirm them by hand. */
+/** Shares an agent created while the account, or the project's org, wants them confirmed by hand. */
 function PendingShares() {
   const { pendingShares, approveShare, declineShare } = useVault();
   const { refresh } = useOrgs();
@@ -43,6 +43,9 @@ function PendingShares() {
               <p className="text-[13px]">
                 An agent shared <span className="font-semibold">{request.projectName}</span> with{' '}
                 <span className="font-semibold">{request.email}</span> as {request.role}.
+                {request.confirmRequired && (
+                  <span className="text-muted"> Its organization requires approval.</span>
+                )}
               </p>
               <div className="flex gap-2">
                 <Button onClick={act(declineShare)} disabled={busy === key}>
