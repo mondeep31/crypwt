@@ -1,4 +1,12 @@
-import { ORG_ROLES, type OrgRole } from '@crypwt/shared';
+import {
+  AGENT_SHARE_MODES,
+  domainSchema,
+  ORG_ROLES,
+  type AgentShareMode,
+  type OrgPolicy,
+  type OrgPolicyPatch,
+  type OrgRole,
+} from '@crypwt/shared';
 import type { Command } from 'commander';
 import { CliError, confirm, info, out, table } from '../prompt';
 import { findOrg, openApi, openVault } from '../session';
@@ -11,6 +19,65 @@ function parseOrgRole(role: string): OrgRole {
     throw new CliError(`role must be one of: ${ORG_ROLES.join(', ')}`);
   }
   return role as OrgRole;
+}
+
+function parseOnOff(flag: string, value: string): boolean {
+  if (value === 'on') return true;
+  if (value === 'off') return false;
+  throw new CliError(`${flag} must be on or off`);
+}
+
+interface PolicyOptions {
+  require2fa?: string;
+  domains?: string;
+  shareLinks?: string;
+  agentShares?: string;
+  breachCheck?: string;
+}
+
+function policyPatch(opts: PolicyOptions): OrgPolicyPatch {
+  const patch: OrgPolicyPatch = {};
+  if (opts.require2fa !== undefined)
+    patch.require2fa = parseOnOff('--require-2fa', opts.require2fa);
+  if (opts.shareLinks !== undefined)
+    patch.shareLinks = parseOnOff('--share-links', opts.shareLinks);
+  if (opts.breachCheck !== undefined) {
+    patch.breachCheck = parseOnOff('--breach-check', opts.breachCheck);
+  }
+  if (opts.agentShares !== undefined) {
+    if (!(AGENT_SHARE_MODES as readonly string[]).includes(opts.agentShares)) {
+      throw new CliError(`--agent-shares must be one of: ${AGENT_SHARE_MODES.join(', ')}`);
+    }
+    patch.agentShares = opts.agentShares as AgentShareMode;
+  }
+  if (opts.domains !== undefined) {
+    const raw = opts.domains.trim();
+    patch.allowedEmailDomains =
+      raw === 'none' || raw === ''
+        ? []
+        : raw.split(',').map((domain) => {
+            const parsed = domainSchema.safeParse(domain);
+            if (!parsed.success) throw new CliError(`not a domain name: ${domain.trim()}`);
+            return parsed.data;
+          });
+  }
+  return patch;
+}
+
+function printPolicy(policy: OrgPolicy): void {
+  const onOff = (value: boolean) => (value ? 'on' : 'off');
+  out(
+    table([
+      ['require two-factor', onOff(policy.require2fa)],
+      [
+        'allowed email domains',
+        policy.allowedEmailDomains.length > 0 ? policy.allowedEmailDomains.join(', ') : 'any',
+      ],
+      ['one-time share links', onOff(policy.shareLinks)],
+      ['agent shares', policy.agentShares],
+      ['breach check', onOff(policy.breachCheck)],
+    ]),
+  );
 }
 
 export function registerOrgCommands(program: Command): void {
@@ -100,6 +167,27 @@ export function registerOrgCommands(program: Command): void {
       if (config.org?.id === found.id)
         writeConfig({ ...config, org: undefined, project: undefined });
       info(`Deleted "${found.name}".`);
+    });
+
+  org
+    .command('policy')
+    .description('show or change the security policy (changes: owners only)')
+    .option('--require-2fa <on|off>', 'members need a two-factor code or a passkey')
+    .option('--domains <list>', 'comma-separated domains new members may come from, or none')
+    .option('--share-links <on|off>', 'allow one-time share links')
+    .option('--agent-shares <mode>', AGENT_SHARE_MODES.join(' | '))
+    .option('--breach-check <on|off>', 'let clients check passwords against known breaches')
+    .action(async (opts: PolicyOptions, command: Command) => {
+      const patch = policyPatch(opts);
+      const { api } = await openApi();
+      const found = await findOrg(api, orgOf(command));
+      if (Object.keys(patch).length === 0) {
+        printPolicy((await api.orgs.get(found.id)).policy);
+        return;
+      }
+      const updated = await api.orgs.update(found.id, { policy: patch });
+      info(`Updated the policy of "${found.name}".`);
+      printPolicy(updated.policy);
     });
 
   org

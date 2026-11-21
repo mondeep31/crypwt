@@ -52,7 +52,8 @@ async function runMaintenance(vault: Vault): Promise<void> {
   try {
     const result = await vault.maintain((request) =>
       confirm(
-        `An agent shared "${request.projectName}" with ${request.email} as ${request.role}. Hand over the key?`,
+        `An agent shared "${request.projectName}" with ${request.email} as ${request.role}` +
+          `${request.confirmRequired ? ' (your organization asks you to approve this)' : ''}. Hand over the key?`,
       ),
     );
     for (const project of result.rotated) {
