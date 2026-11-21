@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { useConfirm } from '@/components/dialog';
+import { OrgWebhooksSection } from '@/components/org-webhooks';
 import {
   Button,
   ErrorText,
@@ -117,6 +118,8 @@ export default function OrgSettingsPage() {
           </Panel>
         </Section>
       )}
+
+      {isOwner && <OrgWebhooksSection orgId={org.id} />}
 
       <Section title={isOwner ? 'Danger zone' : 'Membership'}>
         <Panel className="divide-y divide-line border-danger/30">

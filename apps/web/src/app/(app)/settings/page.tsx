@@ -33,6 +33,7 @@ import {
 } from '@/components/ui';
 import { useConfirm } from '@/components/dialog';
 import { KeyIcon } from '@/components/icons';
+import { NotificationsSection } from '@/components/watched-projects';
 import { createPasskey, passkeySupport, suggestedPasskeyName } from '@/lib/passkey';
 import { api, errorMessage, useUnlocked, useVault } from '@/lib/vault-context';
 
@@ -782,6 +783,7 @@ export default function SettingsPage() {
       <PasskeysSection />
       <TwoFactorSection />
       <SharedLinksSection />
+      <NotificationsSection />
       <AgentSection />
       <SessionsSection />
       <DeleteAccountSection />

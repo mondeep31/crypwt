@@ -9,6 +9,7 @@ import { MembersTab } from '@/components/members-tab';
 import { ProjectSettings } from '@/components/project-settings';
 import { SecretsTab } from '@/components/secrets-tab';
 import { Badge, Callout, ErrorText, PageHeader, Tabs } from '@/components/ui';
+import { WatchToggle } from '@/components/watch-toggle';
 import { orgPath, useOrg, useOrgs } from '@/lib/org-context';
 import { api, errorMessage } from '@/lib/vault-context';
 
@@ -83,16 +84,19 @@ export default function ProjectPage() {
         }
         description={project.description || undefined}
         actions={
-          // The audit log is org-wide and for org owners; this opens it on this project.
-          project.orgRole === 'owner' ? (
-            <Link
-              href={orgPath(org.id, `/audit?project=${project.id}`)}
-              className="flex items-center gap-1.5 text-[13px] font-medium text-muted hover:text-fg"
-            >
-              <ActivityIcon width={14} height={14} />
-              Audit log
-            </Link>
-          ) : undefined
+          <>
+            {member && <WatchToggle key={project.id} project={project} />}
+            {/* The audit log is org-wide and for org owners; this opens it on this project. */}
+            {project.orgRole === 'owner' && (
+              <Link
+                href={orgPath(org.id, `/audit?project=${project.id}`)}
+                className="flex items-center gap-1.5 text-[13px] font-medium text-muted hover:text-fg"
+              >
+                <ActivityIcon width={14} height={14} />
+                Audit log
+              </Link>
+            )}
+          </>
         }
       />
 
