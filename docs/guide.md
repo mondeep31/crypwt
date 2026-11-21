@@ -13,6 +13,7 @@ A reference for everything crypwt does: the organization and project model, the 
 - [Attachments](#attachments)
 - [One-time share links](#one-time-share-links)
 - [Password health](#password-health)
+- [Import and export](#import-and-export)
 - [Removing people and key rotation](#removing-people-and-key-rotation)
 - [Organization security policies](#organization-security-policies)
 - [Instance administration](#instance-administration)
@@ -222,6 +223,38 @@ When it is on, the client uses the [Have I Been Pwned](https://haveibeenpwned.co
 
 The dashboard's Content-Security-Policy allows that one host and no other. Each prefix is asked for once per check.
 
+## Import and export
+
+Move secrets in from another password manager, and take encrypted backups out. Everything happens on your device: the browser or CLI reads the file, decrypts it if needed and encrypts each secret before it is uploaded. The server never receives an export or an import file.
+
+### Importing
+
+Open a project and choose **Import** (editors and owners), or run `crypwt import <file>`. Pick the format or let crypwt detect it, check the preview, then import. Labels that already exist in the project, or repeat within the file, get " (2)", " (3)" added; nothing is overwritten. Items that cannot be stored are listed with the reason, and the rest are still imported.
+
+| Format      | File                         | What maps to what                                                                                                                                                                                                  |
+| ----------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Bitwarden   | unencrypted `.json` export   | logins → Login (first URL); secure notes → Note; cards and identities → Custom fields; SSH keys → SSH key; folders and collections → tags. Encrypted Bitwarden exports are refused: export again as plain `.json`. |
+| 1Password   | `.csv` export                | Title, Website/URL, Username, Password, Notes, Tags (header names matched loosely). Secure notes → Note.                                                                                                           |
+| LastPass    | `.csv` export                | name, url, username, password, extra → notes. `http://sn` entries → Note. The folder (`grouping`, nested with `\`) becomes one tag such as `Work/Servers`.                                                         |
+| KeePassXC   | `.csv` export                | Title, Username, Password, URL, Notes. The group path becomes one tag, without the top-level `Root`.                                                                                                               |
+| Generic CSV | any `.csv` with a header row | label (or name, title), username, password, url, notes, tags (separated by `,` or `;`), optional type.                                                                                                             |
+| crypwt      | `.cwtx` export               | everything as exported: fields, notes, tags, rotation reminders and attached files.                                                                                                                                |
+
+- A one-time password seed (TOTP) on a login becomes a separate _MFA code_ secret named `<label> (TOTP)`.
+- A login without a password, or with extra custom fields, is stored as a Custom secret so nothing is lost.
+- Labels are cut to 120 characters; at most 20 tags of up to 40 characters are kept.
+- Exports from other managers hold every password in plain text. Delete the file once the import is done.
+
+### Exporting
+
+In a project's **Settings → Export** (any member who can read it), or with `crypwt export`, choose an export password. You get a `.cwtx` file with every secret in the project, its notes and tags, and its attached files.
+
+- The file is encrypted with XChaCha20-Poly1305 under a key derived from the export password with Argon2id (64 MiB, 3 passes) and a fresh random salt. It does not depend on your account: anyone with the file and its password can open it, on any crypwt instance.
+- **The file is only as strong as its password.** Use a long, unique passphrase (at least 10 characters are required) and store it apart from the file. A wrong password is reported as such; a changed file fails the same way.
+- Exporting reads every secret, so it is recorded in the audit log as `secret.read_many`, and file downloads as `attachment.read`.
+- `crypwt export --format csv --unencrypted` writes a plain CSV (`label,type,username,password,url,notes,tags`) for other password managers, after a warning. That file holds every value in the clear and leaves out attachments; delete it as soon as it has been imported elsewhere.
+- Import a `.cwtx` into any project with **Import**. From the CLI, a file with several projects goes into the selected project, or with `--all-projects` each exported project is recreated (or added to, if one of that name exists) in the selected organization.
+
 ## Removing people and key rotation
 
 - Removing someone from a project, or someone leaving, flags the project. The next project owner client replaces the project key, re-encrypts every stored version and re-wraps every attachment's file key, all in one transaction.
@@ -328,6 +361,13 @@ crypwt totp add github && crypwt totp code github
 crypwt health                                  # weak, reused, breached, stale: LABEL ISSUE DETAIL
 crypwt health --all                            # every project you can read; -p <name> for another one
 
+# import and export (all on this machine)
+crypwt import bitwarden.json --dry-run           # bitwarden | 1password | lastpass | keepassxc | csv | crypwt
+crypwt import lastpass.csv --from lastpass -y
+crypwt import backup.cwtx --all-projects         # recreate each exported project in the selected org
+crypwt export -o backup.cwtx                     # asks for an export password twice; --all for every project
+crypwt export -o plain.csv --format csv --unencrypted   # plain text, after a warning
+
 # agents
 crypwt token create my-agent
 
@@ -341,7 +381,7 @@ crypwt admin disable dev@example.com   # or: enable
 crypwt admin delete dev@example.com
 ```
 
-`CRYPWT_ORG` and `CRYPWT_PROJECT` select an org or project for one command. `-p <project>` does the same for project commands. `crypwt --help` lists everything.
+`CRYPWT_ORG` and `CRYPWT_PROJECT` select an org or project for one command. `CRYPWT_EXPORT_PASSWORD` supplies the export password for unattended `import` and `export`. `-p <project>` does the same for project commands. `crypwt --help` lists everything.
 
 ## MCP for agents
 
