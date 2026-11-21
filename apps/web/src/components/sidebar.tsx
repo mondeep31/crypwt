@@ -17,6 +17,7 @@ import {
   LogOutIcon,
   PlusIcon,
   SettingsIcon,
+  ShieldIcon,
   UserIcon,
   UsersIcon,
 } from './icons';
@@ -164,6 +165,7 @@ export function Sidebar({ onNavigate }: { onNavigate: () => void }) {
   const [newOrg, setNewOrg] = useState(false);
   const [newProject, setNewProject] = useState(false);
   const email = state.status === 'unlocked' ? state.account.email : '';
+  const isAdmin = state.status === 'unlocked' && state.account.isAdmin;
 
   return (
     <div className="flex h-full flex-col">
@@ -262,6 +264,11 @@ export function Sidebar({ onNavigate }: { onNavigate: () => void }) {
       </nav>
 
       <div className="shrink-0 border-t border-line p-3">
+        {isAdmin && (
+          <NavItem href="/admin" icon={<ShieldIcon />} onNavigate={onNavigate}>
+            Instance admin
+          </NavItem>
+        )}
         <NavItem href="/settings" icon={<UserIcon />} onNavigate={onNavigate}>
           <span className="block truncate">{email}</span>
         </NavItem>

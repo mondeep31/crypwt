@@ -702,56 +702,78 @@ function SessionsSection() {
   );
 }
 
-function InstanceSection() {
+function DeleteAccountSection() {
+  const { account } = useUnlocked();
+  const { logout } = useVault();
+  const confirm = useConfirm();
   const { busy, error, run } = useAction();
-  const [email, setEmail] = useState('');
-  const [link, setLink] = useState('');
-  const [notice, setNotice] = useState('');
+  const [open, setOpen] = useState(false);
+  const [password, setPassword] = useState('');
 
-  const invite = (event: FormEvent) => {
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
-    setLink('');
-    setNotice('');
+    const ok = await confirm({
+      title: 'Delete your account?',
+      body: 'You leave every organization and project. Projects and organizations only you belong to are deleted, with their secrets. This cannot be undone.',
+      confirmLabel: 'Delete my account',
+      danger: true,
+      typeToConfirm: account.email,
+    });
+    if (!ok) return;
     void run(async () => {
-      const result = await api.admin.invite(email);
-      if (result.emailed) setNotice(`Invite emailed to ${result.email}.`);
-      else setLink(result.inviteUrl ?? '');
-      setEmail('');
+      const { authKey } = await derivePasswordKeys(password, account.kdfSalt, account.kdfParams);
+      await api.account.delete(authKey);
+      await logout();
     });
   };
 
   return (
-    <Section title="Instance">
+    <Section
+      title="Delete account"
+      action={
+        !open && (
+          <Button variant="danger" onClick={() => setOpen(true)}>
+            Delete account
+          </Button>
+        )
+      }
+    >
       <Muted>
-        Registration is by invite. Sharing a project with a new address also invites it.
+        Refused while you are the only owner of a project or organization that others use. Make
+        someone else owner there first.
       </Muted>
-      <form onSubmit={invite} className="flex gap-2">
-        <Input
-          type="email"
-          placeholder="Email address"
-          required
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-        />
-        <Button type="submit" busy={busy}>
-          Invite
-        </Button>
-      </form>
-      <ErrorText>{error}</ErrorText>
-      {notice && <Muted>{notice}</Muted>}
-      {link && (
-        <RevealOnce
-          title="Invite link"
-          value={link}
-          note="Send it to the invited address. It expires in 14 days."
-        />
+      {open && (
+        <form onSubmit={(e) => void submit(e)} className="grid gap-2 sm:grid-cols-[1fr_auto_auto]">
+          <Input
+            type="password"
+            autoComplete="current-password"
+            placeholder="Master password"
+            required
+            autoFocus
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+          <Button type="submit" variant="danger" busy={busy}>
+            Delete
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => {
+              setOpen(false);
+              setPassword('');
+            }}
+          >
+            Cancel
+          </Button>
+        </form>
       )}
+      <ErrorText>{error}</ErrorText>
     </Section>
   );
 }
 
 export default function SettingsPage() {
-  const { account } = useUnlocked();
   return (
     <div className="space-y-10">
       <h1 className="text-xl font-semibold tracking-tight">Account settings</h1>
@@ -762,7 +784,7 @@ export default function SettingsPage() {
       <SharedLinksSection />
       <AgentSection />
       <SessionsSection />
-      {account.isAdmin && <InstanceSection />}
+      <DeleteAccountSection />
     </div>
   );
 }
