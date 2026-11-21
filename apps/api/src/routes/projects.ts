@@ -263,6 +263,8 @@ export function projectRoutes(deps: Deps) {
       keyVersion: project.keyVersion,
       members,
       secrets: versions,
+      // Filled in by the attachments feature.
+      attachments: [],
     };
     return c.json(material);
   });

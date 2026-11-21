@@ -110,9 +110,15 @@ export function secretType(id: string): SecretTypeDef {
 }
 
 /** The decrypted body of a secret. Only ever exists on a client. */
+export const MAX_TAGS = 20;
+export const tagSchema = z.string().trim().min(1).max(40);
 export const secretPayloadSchema = z.object({
   fields: z.record(z.string().min(1).max(200), z.string().max(1_000_000)),
   notes: z.string().max(10_000).optional(),
+  /** Encrypted with the rest of the payload, so the server never sees them. */
+  tags: z.array(tagSchema).max(MAX_TAGS).optional(),
+  /** Marks the secret stale this many days after its last change. */
+  rotateAfterDays: z.number().int().min(1).max(3650).optional(),
 });
 export type SecretPayload = z.infer<typeof secretPayloadSchema>;
 

@@ -171,7 +171,108 @@ export const createShareRequest = z.object({
 });
 
 export const createOrgRequest = z.object({ name: nameSchema });
-export const updateOrgRequest = z.object({ name: nameSchema });
+
+// --- org security policy -----------------------------------------------------
+
+export const AGENT_SHARE_MODES = ['allow', 'confirm', 'off'] as const;
+export type AgentShareMode = (typeof AGENT_SHARE_MODES)[number];
+
+export const domainSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/, 'not a domain name');
+
+const orgPolicyShape = {
+  /** Members must have a two-factor code or a passkey to open anything in the org. */
+  require2fa: z.boolean(),
+  /** Empty means any address may be invited. Existing members are not affected. */
+  allowedEmailDomains: z.array(domainSchema).max(50),
+  /** Whether one-time share links may be created for secrets in the org. */
+  shareLinks: z.boolean(),
+  /** What happens when an agent shares a project through MCP. */
+  agentShares: z.enum(AGENT_SHARE_MODES),
+  /** Whether clients may check passwords against Have I Been Pwned (k-anonymity range API). */
+  breachCheck: z.boolean(),
+};
+export const orgPolicySchema = z.object(orgPolicyShape);
+export const orgPolicyPatchSchema = z.object(orgPolicyShape).partial();
+export type OrgPolicy = z.infer<typeof orgPolicySchema>;
+export type OrgPolicyPatch = z.infer<typeof orgPolicyPatchSchema>;
+export const DEFAULT_ORG_POLICY: OrgPolicy = {
+  require2fa: false,
+  allowedEmailDomains: [],
+  shareLinks: true,
+  agentShares: 'allow',
+  breachCheck: false,
+};
+/** Stored policies only hold what an owner changed; everything else is the default. */
+export function resolvePolicy(stored: unknown): OrgPolicy {
+  const parsed = orgPolicyPatchSchema.safeParse(stored ?? {});
+  return { ...DEFAULT_ORG_POLICY, ...(parsed.success ? parsed.data : {}) };
+}
+/** Whether an email address may be invited under a policy. */
+export function emailAllowed(policy: OrgPolicy, email: string): boolean {
+  if (policy.allowedEmailDomains.length === 0) return true;
+  const domain = email.slice(email.lastIndexOf('@') + 1).toLowerCase();
+  return policy.allowedEmailDomains.includes(domain);
+}
+
+export const updateOrgRequest = z
+  .object({ name: nameSchema.optional(), policy: orgPolicyPatchSchema.optional() })
+  .refine((v) => v.name !== undefined || v.policy !== undefined, 'nothing to update');
+
+// --- org secret templates ----------------------------------------------------
+
+export const TEMPLATE_PREFIX = 'tpl:';
+export const MAX_TEMPLATES = 50;
+export const templateFieldSchema = z.object({
+  key: z
+    .string()
+    .trim()
+    .min(1)
+    .max(60)
+    .regex(/^[A-Za-z0-9_.-]+$/, 'letters, digits, _ . - only'),
+  label: z.string().trim().min(1).max(80),
+  sensitive: z.boolean(),
+  multiline: z.boolean().optional(),
+  required: z.boolean().optional(),
+});
+export const orgTemplateSchema = z
+  .object({
+    id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/, 'lowercase letters, digits and -'),
+    name: nameSchema,
+    fields: z.array(templateFieldSchema).min(1).max(30),
+  })
+  .refine(
+    (t) => new Set(t.fields.map((f) => f.key)).size === t.fields.length,
+    'field keys must be unique',
+  );
+export type OrgTemplate = z.infer<typeof orgTemplateSchema>;
+export const orgTemplatesRequest = z.object({
+  templates: z
+    .array(orgTemplateSchema)
+    .max(MAX_TEMPLATES)
+    .refine((ts) => new Set(ts.map((t) => t.id)).size === ts.length, 'template ids must be unique'),
+});
+
+// --- webhooks ------------------------------------------------------------------
+
+/** Event groups a webhook can subscribe to; matched against the audit action prefix. */
+export const WEBHOOK_EVENTS = [
+  'secret',
+  'attachment',
+  'member',
+  'project',
+  'share',
+  'org',
+] as const;
+export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];
+export const createWebhookRequest = z.object({
+  url: z.url({ protocol: /^https?$/ }).max(2000),
+  events: z.array(z.enum(WEBHOOK_EVENTS)).min(1).max(WEBHOOK_EVENTS.length),
+});
+export type CreateWebhookRequest = z.infer<typeof createWebhookRequest>;
 export const orgMemberRequest = z.object({ email: emailSchema, role: orgRoleSchema });
 export const updateOrgMemberRequest = z.object({ role: orgRoleSchema });
 
@@ -233,6 +334,26 @@ export const updateSecretRequest = z
     'nothing to update',
   );
 
+// --- attachments ---------------------------------------------------------------
+
+export const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
+export const MAX_ATTACHMENTS_PER_SECRET = 20;
+export const MAX_ATTACHMENT_BYTES_PER_PROJECT = 200 * 1024 * 1024;
+/** Envelope of a 5 MiB file: base64url grows it by a third, plus nonce and tag. */
+export const MAX_ATTACHMENT_CIPHERTEXT_LENGTH = 7_100_000;
+export const addAttachmentRequest = z.object({
+  id: idSchema,
+  keyVersion: z.number().int().min(1),
+  /** The attachment's own data key, wrapped under the project key. */
+  wrappedKey: wrappedKeySchema,
+  /** File name and type, encrypted under the data key. */
+  meta: z.string().regex(ENVELOPE).max(4096),
+  ciphertext: z.string().regex(ENVELOPE).max(MAX_ATTACHMENT_CIPHERTEXT_LENGTH),
+  /** Plaintext size in bytes, for quotas and display. */
+  size: z.number().int().min(0).max(MAX_ATTACHMENT_BYTES),
+});
+export type AddAttachmentRequest = z.infer<typeof addAttachmentRequest>;
+
 export const rotateProjectRequest = z.object({
   keyVersion: z.number().int().min(2),
   members: z.array(z.object({ userId: idSchema, wrappedProjectKey: wrappedKeySchema })).max(10_000),
@@ -245,6 +366,11 @@ export const rotateProjectRequest = z.object({
       }),
     )
     .max(100_000),
+  /** Attachments keep their bytes; only their data keys are re-wrapped. */
+  attachments: z
+    .array(z.object({ id: idSchema, wrappedKey: wrappedKeySchema }))
+    .max(100_000)
+    .default([]),
 });
 
 export type KdfParamsDto = z.infer<typeof kdfParamsSchema>;
@@ -260,7 +386,8 @@ export type UpdateProjectRequest = z.infer<typeof updateProjectRequest>;
 export type ShareRequest = z.infer<typeof shareRequest>;
 export type CreateSecretRequest = z.infer<typeof createSecretRequest>;
 export type UpdateSecretRequest = z.infer<typeof updateSecretRequest>;
-export type RotateProjectRequest = z.infer<typeof rotateProjectRequest>;
+export type RotateProjectRequest = z.input<typeof rotateProjectRequest>;
+export type UpdateOrgRequest = z.input<typeof updateOrgRequest>;
 export type CreateTokenRequest = z.infer<typeof createTokenRequest>;
 export type PasskeyRegistrationJSON = z.input<typeof passkeyRegistrationSchema>;
 export type PasskeyAssertionJSON = z.input<typeof passkeyAssertionSchema>;

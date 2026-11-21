@@ -1,4 +1,4 @@
-import type { KdfParamsDto, OrgRole, Role } from './schemas';
+import type { KdfParamsDto, OrgPolicy, OrgRole, OrgTemplate, Role, WebhookEvent } from './schemas';
 
 export type SignupMode = 'first_user' | 'open' | 'invite_only';
 export type GrantChannel = 'web' | 'cli' | 'mcp';
@@ -159,6 +159,9 @@ export interface Org {
   memberCount: number;
   /** An org always keeps at least one owner, so the last one cannot leave. */
   ownerCount: number;
+  /** A personal vault: one owner, cannot be shared, renamed or deleted. */
+  personal: boolean;
+  policy: OrgPolicy;
   createdAt: string;
 }
 
@@ -217,6 +220,10 @@ export interface Project {
   wrappedProjectKey: string | null;
   secretCount: number;
   memberCount: number;
+  /** Whether the caller gets an email when something in the project changes. */
+  watching?: boolean;
+  /** Set when the project lives in the caller's personal vault. */
+  personal?: boolean;
   createdAt: string;
 }
 
@@ -265,6 +272,8 @@ export interface KeyRequest {
   publicKey: string;
   grantedVia: GrantChannel;
   grantedByEmail: string | null;
+  /** The org requires a person to approve this grant before the key is handed over. */
+  confirmRequired?: boolean;
   createdAt: string;
 }
 
@@ -274,6 +283,9 @@ export interface SecretMeta {
   label: string;
   type: string;
   version: number;
+  /** Starred by the caller. */
+  favorite?: boolean;
+  attachmentCount?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -293,7 +305,52 @@ export interface RotationMaterial {
   keyVersion: number;
   members: { userId: string; email: string; publicKey: string }[];
   secrets: { secretId: string; version: number; ciphertext: string }[];
+  attachments: { id: string; secretId: string; wrappedKey: string }[];
 }
+
+export interface AttachmentInfo {
+  id: string;
+  secretId: string;
+  /** Plaintext size in bytes. */
+  size: number;
+  /** Data key wrapped under the project key at `keyVersion`. */
+  wrappedKey: string;
+  keyVersion: number;
+  /** File name and type, encrypted under the data key. */
+  meta: string;
+  createdByEmail: string | null;
+  createdAt: string;
+}
+
+export interface AttachmentWithValue extends AttachmentInfo {
+  ciphertext: string;
+}
+
+export interface WebhookInfo {
+  id: string;
+  url: string;
+  events: WebhookEvent[];
+  enabled: boolean;
+  lastStatus: number | null;
+  lastError: string | null;
+  lastDeliveryAt: string | null;
+  createdAt: string;
+}
+
+export interface WebhookCreated {
+  webhook: WebhookInfo;
+  /** HMAC signing secret. Shown once. */
+  secret: string;
+}
+
+export interface WatchedProject {
+  projectId: string;
+  projectName: string;
+  orgId: string;
+  orgName: string;
+}
+
+export type { OrgTemplate };
 
 export interface AuditEntry {
   id: string;

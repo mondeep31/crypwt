@@ -11,7 +11,17 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
-import type { GrantChannel, KdfParamsDto, MemberStatus, OrgRole, Role } from '@crypwt/shared';
+import { sql } from 'drizzle-orm';
+import type {
+  GrantChannel,
+  KdfParamsDto,
+  MemberStatus,
+  OrgPolicyPatch,
+  OrgRole,
+  OrgTemplate,
+  Role,
+  WebhookEvent,
+} from '@crypwt/shared';
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 
@@ -130,12 +140,26 @@ export const authChallenges = pgTable(
   (t) => [index('auth_challenges_expires_idx').on(t.expiresAt)],
 );
 
-export const organizations = pgTable('organizations', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  name: text('name').notNull(),
-  createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
-  createdAt: createdAt(),
-});
+export const organizations = pgTable(
+  'organizations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    name: text('name').notNull(),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+    /** Only the settings an owner changed; see `resolvePolicy`. */
+    policy: jsonb('policy').$type<OrgPolicyPatch>().notNull().default({}),
+    /** A personal vault: one owner, never shared. */
+    personal: boolean('personal').notNull().default(false),
+    /** Org-defined secret types. Names are visible to the server, like labels. */
+    templates: jsonb('templates').$type<OrgTemplate[]>().notNull().default([]),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('organizations_personal_owner_idx')
+      .on(t.createdBy)
+      .where(sql`${t.personal}`),
+  ],
+);
 
 /**
  * Org owners manage every project in the org but hold no project key unless they
@@ -305,4 +329,101 @@ export const auditLog = pgTable(
     index('audit_project_idx').on(t.projectId, t.createdAt),
     index('audit_org_idx').on(t.orgId, t.createdAt),
   ],
+);
+
+/**
+ * A file attached to a secret. The bytes are encrypted under the attachment's own data key,
+ * which is wrapped under the project key, so a key rotation only re-wraps the small key.
+ */
+export const secretAttachments = pgTable(
+  'secret_attachments',
+  {
+    /** Chosen by the creating client so it can be bound into the ciphertext. */
+    id: uuid('id').primaryKey(),
+    secretId: uuid('secret_id')
+      .notNull()
+      .references(() => secrets.id, { onDelete: 'cascade' }),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    wrappedKey: text('wrapped_key').notNull(),
+    keyVersion: integer('key_version').notNull(),
+    /** Encrypted file name and type. */
+    meta: text('meta').notNull(),
+    ciphertext: text('ciphertext').notNull(),
+    size: integer('size').notNull(),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('secret_attachments_secret_idx').on(t.secretId),
+    index('secret_attachments_project_idx').on(t.projectId),
+  ],
+);
+
+export const favorites = pgTable(
+  'favorites',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    secretId: uuid('secret_id')
+      .notNull()
+      .references(() => secrets.id, { onDelete: 'cascade' }),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.secretId] })],
+);
+
+/** People who get an email when something in a project changes. */
+export const projectWatches = pgTable(
+  'project_watches',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.projectId] }),
+    index('project_watches_project_idx').on(t.projectId),
+  ],
+);
+
+export const orgWebhooks = pgTable(
+  'org_webhooks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    orgId: uuid('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    url: text('url').notNull(),
+    events: jsonb('events').$type<WebhookEvent[]>().notNull(),
+    /** HMAC signing secret, sealed with APP_ENCRYPTION_KEY. */
+    secretEnc: text('secret_enc').notNull(),
+    enabled: boolean('enabled').notNull().default(true),
+    lastStatus: integer('last_status'),
+    lastError: text('last_error'),
+    lastDeliveryAt: timestamp('last_delivery_at', { withTimezone: true }),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => [index('org_webhooks_org_idx').on(t.orgId)],
+);
+
+/** Emails and webhook calls waiting to be delivered. Never holds secret material. */
+export const outbox = pgTable(
+  'outbox',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    kind: text('kind').$type<'email' | 'webhook'>().notNull(),
+    payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('outbox_next_idx').on(t.nextAttemptAt)],
 );

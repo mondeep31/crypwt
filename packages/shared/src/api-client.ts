@@ -1,5 +1,9 @@
 import type {
+  AddAttachmentRequest,
   AddPasskeyRequest,
+  CreateWebhookRequest,
+  OrgTemplate,
+  UpdateOrgRequest,
   CreateShareRequest,
   ChangePasswordRequest,
   PasskeyAssertionJSON,
@@ -22,6 +26,11 @@ import type {
 import type {
   Account,
   AdminUser,
+  AttachmentInfo,
+  AttachmentWithValue,
+  WatchedProject,
+  WebhookCreated,
+  WebhookInfo,
   ApiErrorBody,
   ApiTokenInfo,
   AuditFilters,
@@ -173,6 +182,7 @@ export function createApiClient(options: ApiClientOptions) {
       createToken: (body: CreateTokenRequest) =>
         post<{ token: string; info: ApiTokenInfo }>('/v1/account/tokens', body),
       revokeToken: (id: string) => request<void>('DELETE', `/v1/account/tokens/${id}`),
+      watches: () => get<{ watches: WatchedProject[] }>('/v1/account/watches'),
       /** Permanently deletes this account. Needs the master password. */
       delete: (authKey: string) => post<void>('/v1/account/delete', { authKey }),
     },
@@ -190,7 +200,17 @@ export function createApiClient(options: ApiClientOptions) {
       list: () => get<{ orgs: Org[] }>('/v1/orgs'),
       get: (id: string) => get<Org>(o(id)),
       create: (body: CreateOrgRequest) => post<Org>('/v1/orgs', body),
-      update: (id: string, body: CreateOrgRequest) => request<Org>('PATCH', o(id), body),
+      update: (id: string, body: UpdateOrgRequest) => request<Org>('PATCH', o(id), body),
+      templates: (id: string) => get<{ templates: OrgTemplate[] }>(`${o(id)}/templates`),
+      setTemplates: (id: string, templates: OrgTemplate[]) =>
+        request<{ templates: OrgTemplate[] }>('PUT', `${o(id)}/templates`, { templates }),
+      webhooks: (id: string) => get<{ webhooks: WebhookInfo[] }>(`${o(id)}/webhooks`),
+      addWebhook: (id: string, body: CreateWebhookRequest) =>
+        post<WebhookCreated>(`${o(id)}/webhooks`, body),
+      removeWebhook: (id: string, webhookId: string) =>
+        request<void>('DELETE', `${o(id)}/webhooks/${webhookId}`),
+      testWebhook: (id: string, webhookId: string) =>
+        post<WebhookInfo>(`${o(id)}/webhooks/${webhookId}/test`),
       remove: (id: string) => request<void>('DELETE', o(id)),
       audit: (id: string, query: AuditQuery = {}) => {
         const params = new URLSearchParams();
@@ -222,6 +242,8 @@ export function createApiClient(options: ApiClientOptions) {
       remove: (id: string) => request<void>('DELETE', p(id)),
       rotationMaterial: (id: string) => get<RotationMaterial>(`${p(id)}/rotation`),
       rotate: (id: string, body: RotateProjectRequest) => post<Project>(`${p(id)}/rotation`, body),
+      watch: (id: string) => request<void>('PUT', `${p(id)}/watch`, {}),
+      unwatch: (id: string) => request<void>('DELETE', `${p(id)}/watch`),
     },
     members: {
       list: (projectId: string) => get<MembersResponse>(`${p(projectId)}/members`),
@@ -273,6 +295,20 @@ export function createApiClient(options: ApiClientOptions) {
         request<void>('DELETE', `${p(projectId)}/secrets/${secretId}`),
       versions: (projectId: string, secretId: string) =>
         get<{ versions: SecretVersionMeta[] }>(`${p(projectId)}/secrets/${secretId}/versions`),
+      favorite: (projectId: string, secretId: string) =>
+        request<void>('PUT', `${p(projectId)}/secrets/${secretId}/favorite`, {}),
+      unfavorite: (projectId: string, secretId: string) =>
+        request<void>('DELETE', `${p(projectId)}/secrets/${secretId}/favorite`),
+    },
+    attachments: {
+      list: (projectId: string, secretId: string) =>
+        get<{ attachments: AttachmentInfo[] }>(`${p(projectId)}/secrets/${secretId}/attachments`),
+      get: (projectId: string, secretId: string, attachmentId: string) =>
+        get<AttachmentWithValue>(`${p(projectId)}/secrets/${secretId}/attachments/${attachmentId}`),
+      add: (projectId: string, secretId: string, body: AddAttachmentRequest) =>
+        post<AttachmentInfo>(`${p(projectId)}/secrets/${secretId}/attachments`, body),
+      remove: (projectId: string, secretId: string, attachmentId: string) =>
+        request<void>('DELETE', `${p(projectId)}/secrets/${secretId}/attachments/${attachmentId}`),
     },
   };
 }

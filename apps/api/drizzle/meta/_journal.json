@@ -43,6 +43,13 @@
       "when": 1795288476196,
       "tag": "0005_user_admin",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795290511667,
+      "tag": "0006_phase2",
+      "breakpoints": true
     }
   ]
 }

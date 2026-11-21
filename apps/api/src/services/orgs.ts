@@ -1,3 +1,4 @@
+import { resolvePolicy } from '@crypwt/shared';
 import type {
   AuditFilters,
   AuditPage,
@@ -41,6 +42,8 @@ function toOrg(row: {
     projectCount: row.projectCount,
     memberCount: row.memberCount,
     ownerCount: row.ownerCount,
+    personal: row.org.personal,
+    policy: resolvePolicy(row.org.policy),
     createdAt: row.org.createdAt.toISOString(),
   };
 }

@@ -41,8 +41,12 @@ export function orgRoutes(deps: Deps) {
   );
 
   app.patch('/:orgId', async (c) => {
+    const auth = c.get('auth');
+    const orgId = idParam(c, 'orgId');
     const { name } = await parseBody(c, updateOrgRequest);
-    return c.json(await renameOrg(deps, c.get('auth'), idParam(c, 'orgId'), name));
+    // Policy changes are handled by the org security policy feature.
+    if (name) return c.json(await renameOrg(deps, auth, orgId, name));
+    return c.json(await getOrg(db, auth.user.id, orgId));
   });
 
   app.delete('/:orgId', async (c) => {
