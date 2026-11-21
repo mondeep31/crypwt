@@ -1,4 +1,5 @@
 import {
+  resolvePolicy,
   type AssignableRole,
   type Invite,
   type KeyRequest,
@@ -19,6 +20,7 @@ import {
   isLastKeyedOwner,
   LAST_OWNER_MESSAGE,
   lockProject,
+  requireEmailAllowed,
   requireMembership,
   requireProjectManager,
 } from './access';
@@ -49,9 +51,16 @@ export async function shareProject(
 ): Promise<ShareResponse> {
   const { db } = deps;
   const management = await requireProjectManager(db, projectId, actor.user.id);
+  if (actor.via === 'mcp' && resolvePolicy(management.org.policy).agentShares === 'off') {
+    throw forbidden(
+      `${management.org.name} does not let agents share projects; share it from the dashboard or CLI instead`,
+      'agent_shares_disabled',
+    );
+  }
   if (email === actor.user.email && management.role) {
     throw badRequest('you already have access to this project');
   }
+  requireEmailAllowed(management.org, email);
 
   const [recipient] = await db
     .select({ id: schema.users.id })
@@ -226,7 +235,11 @@ export async function removeMember(
     const leaving = targetUserId === actor.user.id;
     await lockProject(tx, projectId, 'update');
     if (leaving) {
-      await requireMembership(tx, projectId, actor.user.id, { role: 'viewer', allowPending: true });
+      await requireMembership(tx, projectId, actor.user.id, {
+        role: 'viewer',
+        allowPending: true,
+        skipTwoFactor: true,
+      });
     } else {
       await requireProjectManager(tx, projectId, actor.user.id);
     }
@@ -310,9 +323,11 @@ export async function listKeyRequests(db: Db | Tx, userId: string): Promise<KeyR
       email: schema.users.email,
       publicKey: schema.users.publicKey,
       grantedByEmail: granter.email,
+      orgPolicy: schema.organizations.policy,
     })
     .from(schema.projectMembers)
     .innerJoin(schema.projects, eq(schema.projects.id, schema.projectMembers.projectId))
+    .innerJoin(schema.organizations, eq(schema.organizations.id, schema.projects.orgId))
     .innerJoin(schema.users, eq(schema.users.id, schema.projectMembers.userId))
     .leftJoin(granter, eq(granter.id, schema.projectMembers.grantedBy))
     .where(
@@ -336,6 +351,9 @@ export async function listKeyRequests(db: Db | Tx, userId: string): Promise<KeyR
     publicKey: row.publicKey,
     grantedVia: row.member.grantedVia,
     grantedByEmail: row.grantedByEmail,
+    // The org wants a person to approve every grant an agent made, whatever the owner's own setting.
+    confirmRequired:
+      row.member.grantedVia === 'mcp' && resolvePolicy(row.orgPolicy).agentShares === 'confirm',
     createdAt: row.member.createdAt.toISOString(),
   }));
 }

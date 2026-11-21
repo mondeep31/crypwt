@@ -1,3 +1,4 @@
+import { resolvePolicy } from '@crypwt/shared';
 import type {
   CreateShareRequest,
   ShareLinkCreated,
@@ -9,7 +10,7 @@ import type { Actor, Deps } from '../context';
 import type { Db, Tx } from '../db';
 import { schema } from '../db';
 import { audit, auditLinkOpen } from '../lib/audit';
-import { conflict, HttpError, notFound } from '../lib/http';
+import { conflict, forbidden, HttpError, notFound } from '../lib/http';
 import { requireMembership } from './access';
 
 /** Active links per person; plenty for real use, and a cap on stored ciphertext. */
@@ -54,7 +55,10 @@ export async function createShare(
   body: CreateShareRequest,
 ): Promise<ShareLinkCreated> {
   const { db } = deps;
-  await requireMembership(db, projectId, actor.user.id, { role: 'viewer' });
+  const { org } = await requireMembership(db, projectId, actor.user.id, { role: 'viewer' });
+  if (!resolvePolicy(org.policy).shareLinks) {
+    throw forbidden(`${org.name} does not allow one-time share links`, 'share_links_disabled');
+  }
   return db.transaction(async (tx) => {
     await purgeExpired(tx);
     const [secret] = await tx

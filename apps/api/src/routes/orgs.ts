@@ -23,6 +23,7 @@ import {
   renameOrg,
   revokeOrgInvite,
   setOrgMemberRole,
+  updateOrgPolicy,
 } from '../services/orgs';
 import { createWebhook, listWebhooks, removeWebhook, testWebhook } from '../services/webhooks';
 
@@ -45,10 +46,11 @@ export function orgRoutes(deps: Deps) {
   app.patch('/:orgId', async (c) => {
     const auth = c.get('auth');
     const orgId = idParam(c, 'orgId');
-    const { name } = await parseBody(c, updateOrgRequest);
-    // Policy changes are handled by the org security policy feature.
-    if (name) return c.json(await renameOrg(deps, auth, orgId, name));
-    return c.json(await getOrg(db, auth.user.id, orgId));
+    const { name, policy } = await parseBody(c, updateOrgRequest);
+    // The policy goes first: an owner turning two-factor off may rename in the same request.
+    let org = policy ? await updateOrgPolicy(deps, auth, orgId, policy) : undefined;
+    if (name) org = await renameOrg(deps, auth, orgId, name);
+    return c.json(org ?? (await getOrg(db, auth.user.id, orgId)));
   });
 
   app.delete('/:orgId', async (c) => {

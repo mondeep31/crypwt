@@ -1,5 +1,6 @@
 import { resolvePolicy } from '@crypwt/shared';
 import type {
+  OrgPolicyPatch,
   AuditFilters,
   AuditPage,
   AuditQuery,
@@ -16,7 +17,7 @@ import { schema } from '../db';
 import { audit } from '../lib/audit';
 import { badRequest, conflict, forbidden, notFound } from '../lib/http';
 import { newToken } from '../lib/secrets';
-import { lockOrg, requireOrgRole } from './access';
+import { lockOrg, requireEmailAllowed, requireOrgRole } from './access';
 import { INVITE_TTL_MS, inviteUrl } from './sharing';
 import { dropSharesOf } from './shares';
 
@@ -93,6 +94,44 @@ export async function renameOrg(deps: Deps, actor: Actor, orgId: string, name: s
   return getOrg(deps.db, actor.user.id, orgId);
 }
 
+/** A short, readable account of a policy change for the audit log. */
+export function describePolicyPatch(patch: OrgPolicyPatch): string {
+  const onOff = (value: boolean) => (value ? 'on' : 'off');
+  const parts: string[] = [];
+  if (patch.require2fa !== undefined) parts.push(`require2fa=${onOff(patch.require2fa)}`);
+  if (patch.allowedEmailDomains !== undefined) {
+    parts.push(`domains=${patch.allowedEmailDomains.join(',') || 'any'}`);
+  }
+  if (patch.shareLinks !== undefined) parts.push(`shareLinks=${onOff(patch.shareLinks)}`);
+  if (patch.agentShares !== undefined) parts.push(`agentShares=${patch.agentShares}`);
+  if (patch.breachCheck !== undefined) parts.push(`breachCheck=${onOff(patch.breachCheck)}`);
+  return parts.join(', ');
+}
+
+/**
+ * Merges a policy patch into the org's stored policy. Owners only, but deliberately
+ * exempt from the two-factor requirement, so a lone owner can always turn it off again.
+ */
+export async function updateOrgPolicy(
+  deps: Deps,
+  actor: Actor,
+  orgId: string,
+  patch: OrgPolicyPatch,
+): Promise<Org> {
+  await deps.db.transaction(async (tx) => {
+    await requireOrgRole(tx, orgId, actor.user.id, 'owner', { skipTwoFactor: true });
+    const org = await lockOrg(tx, orgId);
+    const policy: OrgPolicyPatch = { ...org.policy, ...patch };
+    if (patch.allowedEmailDomains) {
+      policy.allowedEmailDomains = [...new Set(patch.allowedEmailDomains)];
+    }
+    await tx.update(schema.organizations).set({ policy }).where(eq(schema.organizations.id, orgId));
+    const target = describePolicyPatch(patch);
+    if (target) await audit(tx, actor, { action: 'org.policy', orgId, target });
+  });
+  return getOrg(deps.db, actor.user.id, orgId);
+}
+
 export async function deleteOrg(deps: Deps, actor: Actor, orgId: string): Promise<void> {
   await deps.db.transaction(async (tx) => {
     const { org } = await requireOrgRole(tx, orgId, actor.user.id, 'owner');
@@ -162,6 +201,7 @@ export async function addOrgMember(
   const { db } = deps;
   const { org } = await requireOrgRole(db, orgId, actor.user.id, 'owner');
   if (email === actor.user.email) throw badRequest('you are already in this organization');
+  requireEmailAllowed(org, email);
 
   const [recipient] = await db
     .select({ id: schema.users.id })
@@ -288,7 +328,10 @@ export async function removeOrgMember(
 ): Promise<{ email: string; rotated: number }> {
   return deps.db.transaction(async (tx) => {
     const leaving = userId === actor.user.id;
-    await requireOrgRole(tx, orgId, actor.user.id, leaving ? 'member' : 'owner');
+    // Leaving is allowed without two-factor login, so nobody is stuck in a blocked org.
+    await requireOrgRole(tx, orgId, actor.user.id, leaving ? 'member' : 'owner', {
+      skipTwoFactor: leaving,
+    });
     await lockOrg(tx, orgId);
     const target = await findOrgMember(tx, orgId, userId);
     if (target.role === 'owner' && (await countOrgOwners(tx, orgId)) <= 1) {

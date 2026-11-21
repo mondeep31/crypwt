@@ -1,5 +1,8 @@
 import {
+  emailAllowed,
+  resolvePolicy,
   roleAtLeast,
+  type OrgPolicyPatch,
   type MemberStatus,
   type OrgRole,
   type Project,
@@ -13,8 +16,22 @@ import { forbidden, notFound } from '../lib/http';
 type ProjectRow = typeof schema.projects.$inferSelect;
 type OrgRow = typeof schema.organizations.$inferSelect;
 
+/** The parts of an org that gates and policies look at. */
+export interface OrgSummary {
+  name: string;
+  policy: OrgPolicyPatch;
+  personal: boolean;
+}
+
+const orgSummaryColumns = {
+  name: schema.organizations.name,
+  policy: schema.organizations.policy,
+  personal: schema.organizations.personal,
+};
+
 export interface Membership {
   project: ProjectRow;
+  org: OrgSummary;
   role: Role;
   status: MemberStatus;
   wrappedProjectKey: string | null;
@@ -27,11 +44,48 @@ export interface AccessRule {
    * metadata; everything else waits until a client has keyed them.
    */
   allowPending?: boolean;
+  /** Skip the org's two-factor requirement (only for leaving). */
+  skipTwoFactor?: boolean;
+}
+
+export interface OrgAccessOptions {
+  /**
+   * Skip the org's two-factor requirement. Only for reading the org itself, changing its
+   * policy and leaving it, so a member without two-factor login can still get out of a
+   * blocked state and a lone owner cannot lock everyone out.
+   */
+  skipTwoFactor?: boolean;
+}
+
+/**
+ * Enforces an org's `require2fa` policy: the user needs TOTP or at least one passkey.
+ * Checked on every org- or project-scoped gate except the few listed in `OrgAccessOptions`.
+ */
+export async function requireTwoFactor(
+  db: Db | Tx,
+  org: Pick<OrgRow, 'name' | 'policy'>,
+  userId: string,
+): Promise<void> {
+  if (!resolvePolicy(org.policy).require2fa) return;
+  const [user] = await db
+    .select({
+      totpEnabled: schema.users.totpEnabled,
+      passkeys: sql<number>`(select count(*)::int from ${schema.passkeys} pk where pk.user_id = ${userId})`,
+    })
+    .from(schema.users)
+    .where(eq(schema.users.id, userId))
+    .limit(1);
+  if (user && (user.totpEnabled || user.passkeys > 0)) return;
+  throw forbidden(
+    `${org.name} requires two-factor login; turn it on in account settings`,
+    'mfa_required',
+  );
 }
 
 /** What a project manager (project owner or org owner) is acting with. */
 export interface Management {
   project: ProjectRow;
+  org: OrgSummary;
   /** Null when the caller manages the project as org owner without being a member. */
   role: Role | null;
   orgRole: OrgRole | null;
@@ -52,6 +106,7 @@ export async function requireOrgRole(
   orgId: string,
   userId: string,
   minimum: OrgRole,
+  options: OrgAccessOptions = {},
 ): Promise<{ org: OrgRow; role: OrgRole }> {
   const [row] = await db
     .select({ org: schema.organizations, role: schema.orgMembers.role })
@@ -63,6 +118,7 @@ export async function requireOrgRole(
   if (minimum === 'owner' && row.role !== 'owner') {
     throw forbidden('requires the org owner role', 'insufficient_role');
   }
+  if (!options.skipTwoFactor) await requireTwoFactor(db, row.org, userId);
   return row;
 }
 
@@ -79,9 +135,14 @@ export async function requireMembership(
   rule: AccessRule,
 ): Promise<Membership> {
   const [row] = await db
-    .select({ project: schema.projects, member: schema.projectMembers })
+    .select({
+      project: schema.projects,
+      member: schema.projectMembers,
+      org: orgSummaryColumns,
+    })
     .from(schema.projectMembers)
     .innerJoin(schema.projects, eq(schema.projects.id, schema.projectMembers.projectId))
+    .innerJoin(schema.organizations, eq(schema.organizations.id, schema.projects.orgId))
     .where(
       and(eq(schema.projectMembers.projectId, projectId), eq(schema.projectMembers.userId, userId)),
     )
@@ -102,8 +163,10 @@ export async function requireMembership(
   if (!roleAtLeast(row.member.role, rule.role)) {
     throw forbidden(`requires the ${rule.role} role`, 'insufficient_role');
   }
+  if (!rule.skipTwoFactor) await requireTwoFactor(db, row.org, userId);
   return {
     project: row.project,
+    org: row.org,
     role: row.member.role,
     status: row.member.status,
     wrappedProjectKey: row.member.wrappedProjectKey,
@@ -130,10 +193,33 @@ export async function requireProjectManager(
     .limit(1);
   const orgRole = await orgRoleOf(db, project.orgId, userId);
   if (member?.role === 'owner' || orgRole === 'owner') {
-    return { project, role: member?.role ?? null, orgRole };
+    const org = await findOrg(db, project.orgId);
+    await requireTwoFactor(db, org, userId);
+    return { project, org, role: member?.role ?? null, orgRole };
   }
   if (member) throw forbidden('requires the project owner or org owner role', 'insufficient_role');
   throw notFound('project not found');
+}
+
+/** The org's name, policy and kind, for checks that are not membership gates. */
+export async function findOrg(db: Db | Tx, orgId: string): Promise<OrgSummary> {
+  const [org] = await db
+    .select(orgSummaryColumns)
+    .from(schema.organizations)
+    .where(eq(schema.organizations.id, orgId))
+    .limit(1);
+  if (!org) throw notFound('organization not found');
+  return org;
+}
+
+/** Enforces an org's `allowedEmailDomains` when someone new is invited or added. */
+export function requireEmailAllowed(org: OrgSummary, email: string): void {
+  const policy = resolvePolicy(org.policy);
+  if (emailAllowed(policy, email)) return;
+  throw forbidden(
+    `${org.name} only accepts addresses at ${policy.allowedEmailDomains.join(', ')}`,
+    'domain_not_allowed',
+  );
 }
 
 async function findProject(db: Db | Tx, projectId: string) {

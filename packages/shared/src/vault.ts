@@ -339,7 +339,11 @@ export class Vault {
     for (const request of requests) {
       const project = projects.find((candidate) => candidate.id === request.projectId);
       if (!project?.wrappedProjectKey || project.keyVersion !== request.keyVersion) continue;
-      if (request.grantedVia === 'mcp' && this.account.confirmAgentShares) {
+      // The org's policy can demand a person's approval even if this account does not.
+      const needsConfirmation =
+        request.confirmRequired === true ||
+        (request.grantedVia === 'mcp' && this.account.confirmAgentShares);
+      if (needsConfirmation) {
         if (!confirm || !(await confirm(request))) {
           awaitingConfirmation.push(request);
           continue;
