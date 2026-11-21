@@ -12,6 +12,7 @@ A reference for everything crypwt does: the organization and project model, the 
 - [Sharing and key handover](#sharing-and-key-handover)
 - [Attachments](#attachments)
 - [One-time share links](#one-time-share-links)
+- [Password health](#password-health)
 - [Removing people and key rotation](#removing-people-and-key-rotation)
 - [Organization security policies](#organization-security-policies)
 - [Instance administration](#instance-administration)
@@ -86,6 +87,7 @@ The dashboard is organised around a sidebar:
 - **Org switcher** (top): every org you belong to, plus _New organization_. The last org you used opens next time.
 - **Projects / Members / Audit log / Organization settings**: pages for the current org. The audit log is shown to org owners.
 - **Project list**: every project you can see in this org. A crossed-eye icon marks a project you manage as org owner but cannot read. A yellow dot means your access is waiting for the key.
+- **Password health** (bottom): checks every project you can read, see [Password health](#password-health).
 - **Account** (bottom): account settings (password, recovery key, passkeys, two-factor, MCP tokens, sessions), _Lock_ and _Log out_.
 
 On narrow screens the sidebar becomes a drawer behind the menu button.
@@ -194,6 +196,32 @@ Send a secret to someone outside crypwt, for example a contractor or a vendor. T
 - Your unopened links are listed in _Account settings → Shared links_, where you can revoke them. A link also stops working when its secret or project is deleted, or when you leave or are removed from the project. You can have up to 50 active links.
 - If you did not open a link you were sent and it says it was already used, someone else opened it: tell the sender so they can change the secret.
 
+## Password health
+
+crypwt can point out secrets that need attention. Open **Password health** in the sidebar to check every project you can read, or use **Check password health** at the top of a project's secrets. Each count opens the list of secrets it applies to.
+
+| Issue                | What is checked                                                                                                                                                                                                                                                                                   |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Breached**         | The password appears in a known data breach (only when the org turns breach checking on, see below).                                                                                                                                                                                              |
+| **Weak**             | The password scores below 3 out of 4 with [zxcvbn](https://github.com/zxcvbn-ts/zxcvbn), which looks for common passwords, words, names, dates and keyboard patterns. Passwords are the `password` of a login, and sensitive fields of other types whose name contains `pass`, `pwd` or `secret`. |
+| **Reused**           | Two or more secrets hold the same sensitive value (8 characters or more), in any field and across projects. Values are compared by SHA-256 hash.                                                                                                                                                  |
+| **Due for rotation** | The secret has a rotation interval and has not changed for longer than that.                                                                                                                                                                                                                      |
+
+It all runs on your device, after your client decrypts the secrets. The crypwt server never receives a password, a hash or a result.
+
+### Breach checking
+
+Breach checking is **off by default** in every organization. An org owner turns it on in _Organization settings → Security_ (see [Organization security policies](#organization-security-policies)); until then the health views say so and no request is made.
+
+When it is on, the client uses the [Have I Been Pwned](https://haveibeenpwned.com/Passwords) range API, which is built so the password never leaves the device:
+
+1. The client computes the SHA-1 hash of the password.
+2. It sends only the first 5 hex characters of the hash to `https://api.pwnedpasswords.com/range/<prefix>`. Hundreds of thousands of passwords share any prefix.
+3. The service answers with every hash suffix it knows under that prefix, padded with decoys so the response size gives nothing away.
+4. The client looks for the rest of the hash in that list itself.
+
+The dashboard's Content-Security-Policy allows that one host and no other. Each prefix is asked for once per check.
+
 ## Removing people and key rotation
 
 - Removing someone from a project, or someone leaving, flags the project. The next project owner client replaces the project key, re-encrypts every stored version and re-wraps every attachment's file key, all in one transaction.
@@ -297,6 +325,8 @@ crypwt env push .env && crypwt run -- npm start
 crypwt ssh add deploy ~/.ssh/id_ed25519        # validates, prints type and fingerprint
 crypwt ssh get deploy -o ./deploy_key
 crypwt totp add github && crypwt totp code github
+crypwt health                                  # weak, reused, breached, stale: LABEL ISSUE DETAIL
+crypwt health --all                            # every project you can read; -p <name> for another one
 
 # agents
 crypwt token create my-agent
