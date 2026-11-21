@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { useConfirm } from '@/components/dialog';
 import { OrgSecuritySection } from '@/components/org-security';
+import { OrgTemplatesSection } from '@/components/org-templates';
 import { OrgWebhooksSection } from '@/components/org-webhooks';
 import {
   Button,
@@ -121,6 +122,7 @@ export default function OrgSettingsPage() {
       )}
 
       <OrgSecuritySection />
+      <OrgTemplatesSection orgId={org.id} canEdit={isOwner} />
       {isOwner && !org.personal && <OrgWebhooksSection orgId={org.id} />}
 
       {org.personal ? (

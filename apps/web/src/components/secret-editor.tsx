@@ -8,12 +8,14 @@ import {
   parseDotenv,
   SECRET_TYPES,
   secretType,
+  templateType,
   type DecryptedSecret,
   type Project,
   type SecretPayload,
 } from '@crypwt/shared';
 import { useMemo, useState, type FormEvent } from 'react';
 import { errorMessage, useUnlocked } from '@/lib/vault-context';
+import { useOrgTemplates } from './org-templates';
 import { TagInput } from './tag-input';
 import { Button, ErrorText, Field, Input, Panel, Select, Textarea } from './ui';
 
@@ -136,7 +138,10 @@ export function SecretEditor({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const type = secretType(typeId);
+  const templates = useOrgTemplates(project.orgId);
+  const type = secretType(typeId, templates);
+  // A secret whose template was deleted keeps its type id; it is edited as free-form.
+  const orphaned = templates !== undefined && typeId.startsWith('tpl:') && type.freeform;
 
   /** Everything besides the fields. Notes are kept as they are; the editor does not change them. */
   function extras(): Omit<SecretPayload, 'fields'> {
@@ -185,10 +190,19 @@ export function SecretEditor({
           : payload;
         // Nothing changed: no request, and no empty new version.
         if (newLabel !== undefined || newPayload !== undefined) {
-          await vault.updateSecret(project, existing, { label: newLabel, payload: newPayload });
+          await vault.updateSecret(
+            project,
+            existing,
+            { label: newLabel, payload: newPayload },
+            { templates },
+          );
         }
       } else {
-        await vault.createSecret(project, { label: label.trim(), type: typeId, payload });
+        await vault.createSecret(
+          project,
+          { label: label.trim(), type: typeId, payload },
+          { templates },
+        );
       }
       onDone();
     } catch (caught) {
@@ -221,6 +235,16 @@ export function SecretEditor({
                   {t.name}
                 </option>
               ))}
+              {templates && templates.length > 0 && (
+                <optgroup label="Templates">
+                  {templates.map(templateType).map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {orphaned && <option value={typeId}>Free-form (template deleted)</option>}
             </Select>
           </Field>
         </div>

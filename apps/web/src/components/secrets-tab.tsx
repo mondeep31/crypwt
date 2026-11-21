@@ -10,6 +10,7 @@ import {
   secretType,
   sshKeySummary,
   type DecryptedSecret,
+  type OrgTemplate,
   type Project,
   type SecretMeta,
   type SshKeySummary,
@@ -18,6 +19,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, errorMessage, useUnlocked } from '@/lib/vault-context';
 import { Attachments } from './attachments';
 import { useConfirm } from './dialog';
+import { useOrgTemplates } from './org-templates';
 import {
   AlertIcon,
   ChevronRightIcon,
@@ -153,12 +155,14 @@ function SecretDetail({
   meta,
   canWrite,
   knownTags,
+  templates,
   onChanged,
 }: {
   project: Project;
   meta: SecretMeta;
   canWrite: boolean;
   knownTags: string[];
+  templates?: OrgTemplate[];
   onChanged: () => void;
 }) {
   const { vault } = useUnlocked();
@@ -225,7 +229,7 @@ function SecretDetail({
     );
   }
 
-  const definition = secretType(secret.type);
+  const definition = secretType(secret.type, templates);
   const labelFor = (key: string) => definition.fields.find((f) => f.key === key)?.label ?? key;
   return (
     <div className="space-y-4 border-t border-line bg-bg/40 px-4 py-4">
@@ -239,7 +243,7 @@ function SecretDetail({
           <div key={key} className="grid items-start gap-1 sm:grid-cols-[140px_1fr]">
             <dt className="text-[12px] font-medium text-muted">{labelFor(key)}</dt>
             <dd className="min-w-0">
-              <SecretValue value={value} sensitive={isSensitive(secret.type, key)} />
+              <SecretValue value={value} sensitive={isSensitive(secret.type, key, templates)} />
             </dd>
           </div>
         ))}
@@ -343,6 +347,8 @@ export function SecretsTab({ project }: { project: Project }) {
     return out;
   }, [decrypted]);
   const knownTags = useMemo(() => allTags(Object.values(decrypted)), [decrypted]);
+  const templates = useOrgTemplates(project.orgId);
+  const typeName = (id: string) => secretType(id, templates).name;
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -353,13 +359,13 @@ export function SecretsTab({ project }: { project: Project }) {
       if (!needle) return true;
       return (
         s.label.toLowerCase().includes(needle) ||
-        secretType(s.type).name.toLowerCase().includes(needle) ||
+        secretType(s.type, templates).name.toLowerCase().includes(needle) ||
         (payload?.tags ?? []).some((t) => t.toLowerCase().includes(needle))
       );
     });
     // Starred secrets first; the server already sorts by label within each group.
     return matches && [...matches].sort((a, b) => Number(!!b.favorite) - Number(!!a.favorite));
-  }, [secrets, decrypted, query, tag, starredOnly]);
+  }, [secrets, decrypted, query, tag, starredOnly, templates]);
 
   async function toggleFavorite(meta: SecretMeta) {
     const favorite = !meta.favorite;
@@ -528,7 +534,7 @@ export function SecretsTab({ project }: { project: Project }) {
                         </span>
                       </span>
                       <span className="hidden text-[13px] text-muted sm:block">
-                        {secretType(meta.type).name}
+                        {typeName(meta.type)}
                       </span>
                       <span
                         className="hidden text-[13px] text-muted sm:block"
@@ -563,6 +569,7 @@ export function SecretsTab({ project }: { project: Project }) {
                       meta={meta}
                       canWrite={canWrite}
                       knownTags={knownTags}
+                      templates={templates}
                       onChanged={() => {
                         load();
                       }}
