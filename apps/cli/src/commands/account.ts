@@ -12,7 +12,7 @@ import {
 } from '@crypwt/crypto';
 import { ApiError, MIN_PASSWORD_LENGTH, Vault } from '@crypwt/shared';
 import type { Command } from 'commander';
-import { ask, askHidden, CliError, info, masterPassword, out, table } from '../prompt';
+import { ask, askHidden, CliError, confirm, info, masterPassword, out, table } from '../prompt';
 import { apiUrl, clearSession, client, openApi, openVault, saveSession } from '../session';
 import { credentials, readConfig } from '../store';
 
@@ -183,6 +183,26 @@ export function registerAccountCommands(program: Command): void {
       const next = await enrollPassword(vault.exportAccountKey(), await newPassword());
       await vault.api.account.changePassword({ currentAuthKey: current.authKey, ...next });
       info('Password changed. Other sessions were signed out.');
+    });
+
+  program
+    .command('delete-account')
+    .description('permanently delete this account, and the projects only you belong to')
+    .option('-y, --yes', 'do not ask')
+    .action(async (opts: { yes?: boolean }) => {
+      const { api, url } = await openApi();
+      const account = await api.account.get();
+      if (!opts.yes && !(await confirm(`Delete ${account.email}? This cannot be undone.`))) {
+        throw new CliError('not deleted');
+      }
+      const { authKey } = await derivePasswordKeys(
+        await masterPassword(),
+        account.kdfSalt,
+        account.kdfParams,
+      );
+      await api.account.delete(authKey);
+      await clearSession(url);
+      info(`Deleted ${account.email}.`);
     });
 
   program

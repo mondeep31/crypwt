@@ -1,5 +1,6 @@
 import { Command } from 'commander';
 import { registerAccountCommands } from './commands/account';
+import { registerAdminCommands } from './commands/admin';
 import { registerOrgCommands } from './commands/orgs';
 import { registerProjectCommands } from './commands/projects';
 import { registerSecretCommands } from './commands/secrets';
@@ -22,6 +23,7 @@ registerAccountCommands(program);
 registerOrgCommands(program);
 registerProjectCommands(program);
 registerSecretCommands(program);
+registerAdminCommands(program);
 
 // `run` passes everything after it to the child untouched.
 program.commands.find((command) => command.name() === 'run')?.passThroughOptions();
