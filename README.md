@@ -118,7 +118,8 @@ Known limits, stated plainly:
 
 - **Back up** the Postgres volume and `APP_ENCRYPTION_KEY`. The database alone reveals no secret values.
 - `APP_ENCRYPTION_KEY` protects account 2FA seeds. If it is lost, affected users sign in with a recovery code and re-enrol.
-- Optional `SMTP_URL` emails invite links; without it the person sharing is shown the link to pass on.
+- Optional `SMTP_URL` emails invite links; without it the person sharing is shown the link to pass on. It is also needed for email notifications to project watchers; without it they are not sent.
+- Org webhooks only reach public `https` URLs. Set `WEBHOOK_ALLOW_PRIVATE=true` to allow internal targets. See [Notifications and webhooks](docs/guide.md#notifications-and-webhooks).
 - Migrations run automatically when the API starts. Upgrading from a version without organizations creates a personal org for each project owner and moves their projects into it; see [the guide](docs/guide.md#upgrading-from-a-version-without-organizations).
 
 ## Development

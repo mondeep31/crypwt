@@ -15,6 +15,7 @@ A reference for everything crypwt does: the organization and project model, the 
 - [CLI](#cli)
 - [MCP for agents](#mcp-for-agents)
 - [Audit log](#audit-log)
+- [Notifications and webhooks](#notifications-and-webhooks)
 - [Upgrading from a version without organizations](#upgrading-from-a-version-without-organizations)
 
 ## Concepts
@@ -221,6 +222,13 @@ crypwt members
 crypwt share dev@example.com --role editor     # owner | editor | viewer
 crypwt unshare dev@example.com
 crypwt audit                      # the selected project's events (org owners only)
+crypwt watch                      # email me when others change the project; unwatch to stop
+
+# webhooks (org owners; -o <org> on `org` overrides the selected org)
+crypwt org webhook add https://hooks.example.com/crypwt --events secret,member
+crypwt org webhook list
+crypwt org webhook test 3f2a9c1e  # id or its first characters
+crypwt org webhook rm 3f2a9c1e
 
 # secrets
 crypwt secret set db-root
@@ -282,7 +290,78 @@ The log belongs to the organization and only **org owners** can read it, on the 
 - A deleted project's events stay in the log under its name, listed under **Deleted projects** in the project filter.
 - An org owner sees an **Audit log** link on each project page, which opens the log filtered to that project.
 
-Recorded actions include `org.create`, `org.member_add`, `org.member_remove`, `org.member_role`, `org.invite`, `project.create`, `project.update`, `project.delete`, `member.share`, `member.invite`, `member.remove`, `member.role`, `member.key_handover`, `project.rotate_key`, `secret.create`, `secret.update`, `secret.rename`, `secret.read`, `secret.read_many`, `secret.delete`, and `admin.user_delete` or `account.delete` when a member's account is deleted. A deleted person's entries keep their email address.
+Recorded actions include `org.create`, `org.member_add`, `org.webhook_add`, `org.webhook_remove`, `org.member_remove`, `org.member_role`, `org.invite`, `project.create`, `project.update`, `project.delete`, `member.share`, `member.invite`, `member.remove`, `member.role`, `member.key_handover`, `project.rotate_key`, `secret.create`, `secret.update`, `secret.rename`, `secret.read`, `secret.read_many`, `secret.delete`, and `admin.user_delete` or `account.delete` when a member's account is deleted. A deleted person's entries keep their email address.
+
+## Notifications and webhooks
+
+Both are driven by the audit log: when an event is recorded, the server queues the notices in the same database transaction and a background worker delivers them every 10 seconds. They carry **metadata only**, the same fields the audit log shows: action, organization and project (id and name), target (a secret label, an email, a host), who acted, channel and time. Never a value, ciphertext or key.
+
+**Reads are not notified.** `secret.read`, `secret.read_many`, `attachment.read` and `project.rotation_read` are frequent and change nothing, so they go to neither emails nor webhooks. They stay in the audit log.
+
+### Watching a project (email)
+
+Any project member can watch a project: the bell on the project page, or `crypwt watch` (`crypwt unwatch` to stop). Watchers get an email when **someone else** changes a secret, attachment, member, share link or the project itself; your own actions are not emailed to you. Someone who loses access to the project stops getting emails. Watched projects are listed, with an Unwatch button, under **Account settings > Notifications**.
+
+Emails need `SMTP_URL` on the server. Without it, queued emails are dropped.
+
+### Org webhooks
+
+Org owners add webhooks in **Organization settings > Webhooks** or with `crypwt org webhook add`. Each webhook subscribes to event groups, matched against the part of the action before the dot:
+
+| Group        | Actions                                                                                         |
+| ------------ | ----------------------------------------------------------------------------------------------- |
+| `secret`     | `secret.create`, `secret.update`, `secret.rename`, `secret.delete`                              |
+| `attachment` | attachments added or removed                                                                    |
+| `member`     | `member.share`, `member.invite`, `member.remove`, `member.role`, `member.key_handover`          |
+| `project`    | `project.create`, `project.update`, `project.delete`, `project.rotate_key`                      |
+| `share`      | `share.create`, `share.open`, `share.revoke`                                                    |
+| `org`        | `org.member_add`, `org.member_role`, `org.invite`, `org.webhook_add`, `org.webhook_remove`, ... |
+
+An org has at most 10 webhooks. **Test** (or `crypwt org webhook test <id>`) sends a `webhook.test` event at once and shows the result. The list shows each webhook's last delivery status and error.
+
+Each delivery is a `POST` with a JSON body:
+
+```json
+{
+  "id": "6b0f5a52-0a4e-4f43-9c39-2b8f1f3d6c11",
+  "event": "secret.update",
+  "org": { "id": "…", "name": "Acme" },
+  "project": { "id": "…", "name": "backend" },
+  "target": "db-root",
+  "actor": "alice@example.com",
+  "via": "cli",
+  "at": "2026-11-22T10:15:00.000Z"
+}
+```
+
+`project` is null for org events; `actor` is null and `via` is `link` when a one-time link is opened. Headers: `content-type: application/json`, `user-agent: crypwt-webhook`, `x-crypwt-event` (the action), `x-crypwt-delivery` (the `id`, unique per delivery, for de-duplicating retries) and `x-crypwt-signature`.
+
+A response other than 2xx within 10 seconds is a failure. Redirects are not followed and count as failures. Failed deliveries are retried after 30 s, 2 min, 8 min, 32 min and about 2 h, then dropped.
+
+#### Verifying the signature
+
+`x-crypwt-signature` is `t=<unix seconds>,v1=<hex>`, where `v1` is HMAC-SHA256 over `<t>.<raw body>` keyed with the signing secret shown once when the webhook was added (use the secret string as is). Check it against the raw body before parsing, and reject old timestamps:
+
+```js
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
+export function verifyCrypwt(rawBody, header, secret, toleranceSeconds = 300) {
+  const parts = Object.fromEntries(header.split(',').map((p) => p.split('=')));
+  const t = Number(parts.t);
+  if (!t || Math.abs(Date.now() / 1000 - t) > toleranceSeconds) return false;
+  const expected = createHmac('sha256', secret).update(`${t}.${rawBody}`).digest();
+  const given = Buffer.from(parts.v1 ?? '', 'hex');
+  return given.length === expected.length && timingSafeEqual(given, expected);
+}
+```
+
+The secret is stored encrypted with `APP_ENCRYPTION_KEY`. To change it, delete the webhook and add it again.
+
+#### Allowed targets
+
+A webhook URL must use `https` and resolve only to public addresses. Private (10/8, 172.16/12, 192.168/16, fc00::/7), loopback, link-local (including 169.254.169.254 cloud metadata), carrier-grade NAT (100.64/10), multicast and unspecified addresses are refused, so a webhook cannot be aimed at services inside the server's network. The check runs when the webhook is added and again before every delivery, because DNS answers can change.
+
+To deliver to an internal receiver, set `WEBHOOK_ALLOW_PRIVATE=true` on the API. That lifts the address check and also allows plain `http` to `localhost`, `127.0.0.1` and `::1`.
 
 ## Upgrading from a version without organizations
 
