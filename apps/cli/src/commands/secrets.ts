@@ -57,7 +57,7 @@ export function generatePassword(length = 32): string {
   return Array.from({ length }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
 }
 
-function writePrivate(path: string, content: string | Uint8Array, overwrite = true): void {
+export function writePrivate(path: string, content: string | Uint8Array, overwrite = true): void {
   writeFileSync(path, content, { mode: 0o600, flag: overwrite ? 'w' : 'wx' });
 }
 

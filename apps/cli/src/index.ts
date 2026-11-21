@@ -6,6 +6,7 @@ import { registerNotificationCommands } from './commands/notifications';
 import { registerOrgCommands } from './commands/orgs';
 import { registerProjectCommands } from './commands/projects';
 import { registerSecretCommands } from './commands/secrets';
+import { registerTransferCommands } from './commands/transfer';
 import { CliError } from './prompt';
 import { describeError } from './session';
 
@@ -26,6 +27,7 @@ registerOrgCommands(program);
 registerProjectCommands(program);
 registerSecretCommands(program);
 registerHealthCommands(program);
+registerTransferCommands(program);
 registerNotificationCommands(program);
 registerAdminCommands(program);
 
