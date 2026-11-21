@@ -122,10 +122,40 @@ export const secretPayloadSchema = z.object({
 });
 export type SecretPayload = z.infer<typeof secretPayloadSchema>;
 
+/** Trims tags, drops empty ones and removes case-insensitive duplicates, keeping the first spelling. */
+export function normalizeTags(tags: readonly string[] | undefined): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of tags ?? []) {
+    const tag = raw.trim();
+    const key = tag.toLowerCase();
+    if (!tag || seen.has(key)) continue;
+    seen.add(key);
+    out.push(tag);
+  }
+  return out;
+}
+
+/** Every tag used across the given secrets, sorted, without case-insensitive duplicates. */
+export function allTags(secrets: readonly { payload: SecretPayload }[]): string[] {
+  return normalizeTags(secrets.flatMap((s) => s.payload.tags ?? [])).sort((a, b) =>
+    a.localeCompare(b, undefined, { sensitivity: 'base' }),
+  );
+}
+
+/** True if the secret carries the tag, compared case-insensitively. */
+export function hasTag(payload: SecretPayload, tag: string): boolean {
+  const wanted = tag.trim().toLowerCase();
+  return (payload.tags ?? []).some((t) => t.toLowerCase() === wanted);
+}
+
 /** Applies the type's canonical form (e.g. key line endings). Call before validating or saving. */
 export function normalizePayload(typeId: string, payload: SecretPayload): SecretPayload {
   const type = secretType(typeId);
-  return type.normalize ? { ...payload, fields: type.normalize(payload.fields) } : payload;
+  const { tags: rawTags, ...rest } = payload;
+  const tags = normalizeTags(rawTags);
+  const normalized: SecretPayload = { ...rest, ...(tags.length > 0 ? { tags } : {}) };
+  return type.normalize ? { ...normalized, fields: type.normalize(normalized.fields) } : normalized;
 }
 
 export function validatePayload(typeId: string, payload: SecretPayload): string | null {

@@ -21,6 +21,7 @@ import { prepareItems, type ImportItem } from './import/common';
 import { toBase64, type ExportData } from './import/crypwt';
 import {
   normalizePayload,
+  normalizeTags,
   secretPayloadSchema,
   validatePayload,
   type SecretPayload,
@@ -542,7 +543,9 @@ export class Vault {
 }
 
 function prepare(type: string, input: SecretPayload): SecretPayload {
-  const payload = normalizePayload(type, secretPayloadSchema.parse(input));
+  // Tags are cleaned before parsing, so a stray blank or duplicate chip is dropped, not rejected.
+  const cleaned = { ...input, tags: normalizeTags(input.tags) };
+  const payload = normalizePayload(type, secretPayloadSchema.parse(cleaned));
   const problem = validatePayload(type, payload);
   if (problem) throw new Error(problem);
   return payload;
