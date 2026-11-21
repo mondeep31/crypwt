@@ -3,6 +3,7 @@ import {
   createOrgRequest,
   createWebhookRequest,
   orgMemberRequest,
+  orgTemplatesRequest,
   updateOrgMemberRequest,
   updateOrgRequest,
 } from '@crypwt/shared';
@@ -16,6 +17,7 @@ import {
   deleteOrg,
   ensurePersonalOrg,
   getOrg,
+  getOrgTemplates,
   listOrgMembers,
   listOrgs,
   orgAudit,
@@ -24,6 +26,7 @@ import {
   renameOrg,
   revokeOrgInvite,
   setOrgMemberRole,
+  setOrgTemplates,
   updateOrgPolicy,
 } from '../services/orgs';
 import { createWebhook, listWebhooks, removeWebhook, testWebhook } from '../services/webhooks';
@@ -100,6 +103,19 @@ export function orgRoutes(deps: Deps) {
   app.delete('/:orgId/invites/:inviteId', async (c) => {
     await revokeOrgInvite(deps, c.get('auth'), idParam(c, 'orgId'), idParam(c, 'inviteId'));
     return c.body(null, 204);
+  });
+
+  // --- secret templates (members read, owners replace) --------------------------
+
+  app.get('/:orgId/templates', async (c) =>
+    c.json({ templates: await getOrgTemplates(db, c.get('auth'), idParam(c, 'orgId')) }),
+  );
+
+  app.put('/:orgId/templates', async (c) => {
+    const { templates } = await parseBody(c, orgTemplatesRequest);
+    return c.json({
+      templates: await setOrgTemplates(deps, c.get('auth'), idParam(c, 'orgId'), templates),
+    });
   });
 
   // --- webhooks (org owners) -------------------------------------------------

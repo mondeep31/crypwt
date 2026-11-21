@@ -9,6 +9,7 @@ import type {
   OrgMembersResponse,
   OrgRole,
   OrgShareResponse,
+  OrgTemplate,
 } from '@crypwt/shared';
 import { and, count, desc, eq, inArray, isNotNull, isNull, sql, type SQL } from 'drizzle-orm';
 import type { Actor, Deps } from '../context';
@@ -129,6 +130,41 @@ export async function renameOrg(deps: Deps, actor: Actor, orgId: string, name: s
     .where(eq(schema.organizations.id, orgId));
   await audit(deps.db, actor, { action: 'org.update', orgId, target: name });
   return getOrg(deps.db, actor.user.id, orgId);
+}
+
+/**
+ * Secret templates: names and field names only, which the server sees anyway as type ids.
+ * Every org member reads them (project members are always org members); owners replace them.
+ */
+export async function getOrgTemplates(
+  db: Db | Tx,
+  actor: Actor,
+  orgId: string,
+): Promise<OrgTemplate[]> {
+  const { org } = await requireOrgRole(db, orgId, actor.user.id, 'member');
+  return org.templates;
+}
+
+export async function setOrgTemplates(
+  deps: Deps,
+  actor: Actor,
+  orgId: string,
+  templates: OrgTemplate[],
+): Promise<OrgTemplate[]> {
+  return deps.db.transaction(async (tx) => {
+    await requireOrgRole(tx, orgId, actor.user.id, 'owner');
+    await lockOrg(tx, orgId);
+    await tx
+      .update(schema.organizations)
+      .set({ templates })
+      .where(eq(schema.organizations.id, orgId));
+    await audit(tx, actor, {
+      action: 'org.templates',
+      orgId,
+      target: `${templates.length} ${templates.length === 1 ? 'template' : 'templates'}`,
+    });
+    return templates;
+  });
 }
 
 /** A short, readable account of a policy change for the audit log. */
