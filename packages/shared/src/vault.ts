@@ -1,12 +1,19 @@
 import {
+  decryptAttachment,
+  decryptAttachmentMeta,
   decryptSecret,
   derivePasswordKeys,
+  encryptAttachment,
+  encryptAttachmentMeta,
   encryptSecret,
   generateProjectKey,
+  newAttachmentKey,
   unwrapAccountKey,
+  unwrapAttachmentKey,
   unwrapPrivateKey,
   unwrapProjectKey,
   wipe,
+  wrapAttachmentKey,
   wrapProjectKey,
 } from '@crypwt/crypto';
 import type { ApiClient } from './api-client';
@@ -16,9 +23,16 @@ import {
   validatePayload,
   type SecretPayload,
 } from './secret-types';
-import type { CreateShareRequest } from './schemas';
+import { MAX_ATTACHMENT_BYTES, type CreateShareRequest } from './schemas';
 import { sealShare } from './share';
-import type { Account, KeyRequest, Project, SecretMeta, SecretWithValue } from './types';
+import type {
+  Account,
+  AttachmentInfo,
+  KeyRequest,
+  Project,
+  SecretMeta,
+  SecretWithValue,
+} from './types';
 
 export class PendingKeyError extends Error {
   constructor(projectName: string) {
@@ -31,6 +45,23 @@ export class PendingKeyError extends Error {
 
 export interface DecryptedSecret extends SecretMeta {
   payload: SecretPayload;
+}
+
+/** An attachment's decrypted name and type, without its bytes. */
+export interface DecryptedAttachment {
+  id: string;
+  secretId: string;
+  name: string;
+  type: string;
+  size: number;
+  createdByEmail: string | null;
+  createdAt: string;
+}
+
+export interface AttachmentFile {
+  name: string;
+  type: string;
+  bytes: Uint8Array;
 }
 
 export interface MaintenanceResult {
@@ -199,6 +230,101 @@ export class Vault {
     return { link: `${created.url}#${sealed.key}`, expiresAt: created.info.expiresAt };
   }
 
+  private attachmentKey(project: Project, attachment: AttachmentInfo): Uint8Array {
+    if (attachment.keyVersion !== project.keyVersion) {
+      throw new Error('project key changed, reload the project and retry');
+    }
+    return unwrapAttachmentKey(
+      this.projectKey(project),
+      { projectId: project.id, attachmentId: attachment.id, keyVersion: attachment.keyVersion },
+      attachment.wrappedKey,
+    );
+  }
+
+  private describeAttachment(project: Project, attachment: AttachmentInfo): DecryptedAttachment {
+    const dataKey = this.attachmentKey(project, attachment);
+    const at = {
+      projectId: project.id,
+      secretId: attachment.secretId,
+      attachmentId: attachment.id,
+    };
+    const meta = decryptAttachmentMeta(dataKey, at, attachment.meta);
+    wipe(dataKey);
+    return {
+      id: attachment.id,
+      secretId: attachment.secretId,
+      name: meta.name,
+      type: meta.type,
+      size: attachment.size,
+      createdByEmail: attachment.createdByEmail,
+      createdAt: attachment.createdAt,
+    };
+  }
+
+  /**
+   * Encrypts a file under a fresh data key and attaches it to a secret. The server gets
+   * the ciphertext, the encrypted name and type, and the data key wrapped under the project key.
+   */
+  async addAttachment(
+    project: Project,
+    secretId: string,
+    file: AttachmentFile,
+  ): Promise<DecryptedAttachment> {
+    if (file.bytes.length > MAX_ATTACHMENT_BYTES) {
+      throw new Error(`files can be at most ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MiB`);
+    }
+    const id = crypto.randomUUID();
+    const at = { projectId: project.id, secretId, attachmentId: id };
+    const dataKey = newAttachmentKey();
+    const info = await this.api.attachments.add(project.id, secretId, {
+      id,
+      keyVersion: project.keyVersion,
+      wrappedKey: wrapAttachmentKey(
+        this.projectKey(project),
+        { projectId: project.id, attachmentId: id, keyVersion: project.keyVersion },
+        dataKey,
+      ),
+      meta: encryptAttachmentMeta(dataKey, at, { name: file.name, type: file.type }),
+      ciphertext: encryptAttachment(dataKey, at, file.bytes),
+      size: file.bytes.length,
+    });
+    wipe(dataKey);
+    return {
+      id,
+      secretId,
+      name: file.name,
+      type: file.type,
+      size: info.size,
+      createdByEmail: info.createdByEmail,
+      createdAt: info.createdAt,
+    };
+  }
+
+  async listAttachments(project: Project, secretId: string): Promise<DecryptedAttachment[]> {
+    const { attachments } = await this.api.attachments.list(project.id, secretId);
+    return attachments.map((attachment) => this.describeAttachment(project, attachment));
+  }
+
+  async readAttachment(
+    project: Project,
+    secretId: string,
+    attachmentId: string,
+  ): Promise<AttachmentFile> {
+    const attachment = await this.api.attachments.get(project.id, secretId, attachmentId);
+    const dataKey = this.attachmentKey(project, attachment);
+    const at = { projectId: project.id, secretId: attachment.secretId, attachmentId };
+    try {
+      const meta = decryptAttachmentMeta(dataKey, at, attachment.meta);
+      return { ...meta, bytes: decryptAttachment(dataKey, at, attachment.ciphertext) };
+    } finally {
+      wipe(dataKey);
+    }
+  }
+
+  async removeAttachment(project: Project, secretId: string, attachmentId: string): Promise<void> {
+    await this.api.attachments.remove(project.id, secretId, attachmentId);
+  }
+
   /** Hands the project key to members whose access was granted but not yet keyed. */
   async fulfilKeyRequests(
     confirm?: (request: KeyRequest) => Promise<boolean>,
@@ -243,7 +369,8 @@ export class Vault {
 
   /**
    * Replaces the project key after a member was removed: every stored version is
-   * re-encrypted and the new key is wrapped for the remaining members, atomically.
+   * re-encrypted, attachment data keys are re-wrapped (their bytes stay as they are) and
+   * the new key is wrapped for the remaining members, atomically.
    */
   async rotateProject(project: Project): Promise<Project> {
     const material = await this.api.projects.rotationMaterial(project.id);
@@ -263,6 +390,20 @@ export class Vault {
           ...at,
           ciphertext: encryptSecret(newKey, at, decryptSecret(oldKey, at, secret.ciphertext)),
         };
+      }),
+      attachments: material.attachments.map((attachment) => {
+        const dataKey = unwrapAttachmentKey(
+          oldKey,
+          { projectId: project.id, attachmentId: attachment.id, keyVersion: project.keyVersion },
+          attachment.wrappedKey,
+        );
+        const wrappedKey = wrapAttachmentKey(
+          newKey,
+          { projectId: project.id, attachmentId: attachment.id, keyVersion },
+          dataKey,
+        );
+        wipe(dataKey);
+        return { id: attachment.id, wrappedKey };
       }),
     });
     this.projectKeys.set(`${project.id}:${keyVersion}`, newKey);
