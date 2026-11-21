@@ -6,6 +6,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { HealthPanel } from '@/components/health-panel';
 import { ActivityIcon, EyeOffIcon } from '@/components/icons';
+import { ImportButton } from '@/components/import-dialog';
 import { MembersTab } from '@/components/members-tab';
 import { ProjectSettings } from '@/components/project-settings';
 import { SecretsTab } from '@/components/secrets-tab';
@@ -24,6 +25,7 @@ export default function ProjectPage() {
   const [project, setProject] = useState<Project>();
   const [tab, setTab] = useState<Tab>();
   const [error, setError] = useState('');
+  const [imports, setImports] = useState(0);
 
   const load = useCallback(() => {
     api.projects.get(id).then(setProject, (e) => setError(errorMessage(e)));
@@ -55,7 +57,10 @@ export default function ProjectPage() {
   if (member) tabs.push({ id: 'secrets', label: 'Secrets', count: project.secretCount });
   // A personal vault project is never shared, so it has no members to manage.
   if (!project.personal) tabs.push({ id: 'members', label: 'Members', count: project.memberCount });
-  if (canManage) tabs.push({ id: 'settings', label: 'Settings' });
+  const canRead = member && project.status === 'active';
+  // Readers get the tab too, for exporting.
+  if (canManage || canRead) tabs.push({ id: 'settings', label: 'Settings' });
+  const canImport = canRead && (project.role === 'owner' || project.role === 'editor');
   const current = tab && tabs.some((t) => t.id === tab) ? tab : tabs[0]!.id;
 
   const changed = () => {
@@ -88,6 +93,15 @@ export default function ProjectPage() {
         actions={
           <>
             {/* Only you can change a personal vault, so there is nothing to watch. */}
+            {canImport && (
+              <ImportButton
+                project={project}
+                onImported={() => {
+                  setImports((n) => n + 1);
+                  load();
+                }}
+              />
+            )}
             {member && !project.personal && <WatchToggle key={project.id} project={project} />}
             {/* The audit log is org-wide and for org owners; this opens it on this project. */}
             {project.orgRole === 'owner' && !project.personal && (
@@ -130,9 +144,11 @@ export default function ProjectPage() {
 
       <ErrorText>{error}</ErrorText>
       {current === 'secrets' && project.wrappedProjectKey && project.secretCount > 0 && (
-        <HealthPanel key={`health-${project.keyVersion}`} project={project} />
+        <HealthPanel key={`health-${project.keyVersion}:${imports}`} project={project} />
       )}
-      {current === 'secrets' && <SecretsTab key={project.keyVersion} project={project} />}
+      {current === 'secrets' && (
+        <SecretsTab key={`${project.keyVersion}:${imports}`} project={project} />
+      )}
       {current === 'members' && <MembersTab project={project} onChanged={changed} />}
       {current === 'settings' && <ProjectSettings project={project} onChanged={setProject} />}
     </div>

@@ -6,6 +6,7 @@ import { useState, type FormEvent } from 'react';
 import { orgPath, useOrgs } from '@/lib/org-context';
 import { api, errorMessage } from '@/lib/vault-context';
 import { useConfirm } from './dialog';
+import { ExportSection } from './export-section';
 import { Button, ErrorText, Field, Input, Muted, Panel, Section } from './ui';
 
 export function ProjectSettings({
@@ -63,7 +64,16 @@ export function ProjectSettings({
     }
   }
 
-  if (!canManage) return <Muted>Only project owners and org owners can change settings.</Muted>;
+  const canRead = project.access === 'member' && project.status === 'active';
+  const exportSection = canRead && <ExportSection project={project} />;
+  if (!canManage) {
+    return (
+      <div className="space-y-10">
+        {exportSection}
+        <Muted>Only project owners and org owners can change settings.</Muted>
+      </div>
+    );
+  }
 
   const unchanged = name.trim() === project.name && description.trim() === project.description;
   return (
@@ -96,6 +106,8 @@ export function ProjectSettings({
           </form>
         </Panel>
       </Section>
+
+      {exportSection}
 
       <Section title="Danger zone">
         <Panel className="flex flex-wrap items-center justify-between gap-4 border-danger/30 p-4">
