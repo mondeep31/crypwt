@@ -92,7 +92,7 @@ project key   random, sealed to each member's public key
 secret        XChaCha20-Poly1305 under the project key, bound to project, secret and version
 ```
 
-What the server holds: emails, organization and project names, secret labels and types, membership, audit log, and ciphertext.
+What the server holds: emails, organization and project names, secret labels and types, secret template names and field names, who starred which secret, membership, audit log, and ciphertext. Secret tags are encrypted with the values.
 What it never holds: the master password, any key that decrypts, or a secret value.
 
 Other properties:

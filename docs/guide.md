@@ -7,6 +7,7 @@ A reference for everything crypwt does: the organization and project model, the 
 - [Roles and permissions](#roles-and-permissions)
 - [Dashboard](#dashboard)
 - [Secret types](#secret-types)
+- [Secret templates](#secret-templates)
 - [Tags and favourites](#tags-and-favourites)
 - [SSH keys](#ssh-keys)
 - [Passkeys](#passkeys)
@@ -118,7 +119,42 @@ Entering your master password unlocks the vault for 10 minutes, including across
 | `note`    | **content**                                  |                                      |
 | `custom`  | any fields                                   | Any unknown type id behaves the same |
 
-Bold fields are required.
+Bold fields are required. Organizations can add their own types with [secret templates](#secret-templates).
+
+## Secret templates
+
+An organization can define its own secret types, for example _Database_ with host, port, user and password, so everyone stores the same fields.
+
+- **Org owners** manage them in _Organization settings → Secret templates_: a name, an id (made from the name, fixed once saved), and up to 30 fields, each with a key, a label and whether it is **sensitive** (masked), **multiline** and **required**. Up to 50 templates per org; the personal vault can have them too.
+- **Members** see the list there, and in the secret editor the org's templates follow the built-in types. A secret made from one gets the type `tpl:<id>`, and its required fields are checked on your device before it is encrypted, as for built-in types.
+- **Deleting a template** leaves its secrets intact: they keep their values and show as free-form fields. Recreating a template with the same id brings the form back.
+- **Visible to the server**: template names, ids, field keys and labels are stored in the clear, like secret labels and type ids, so the server can hand them to every member. Field values stay encrypted. Do not put anything secret in a template.
+- Replacing the templates is recorded in the audit log as `org.templates`, with the number of templates as target.
+
+```sh
+crypwt org templates                    # TYPE NAME FIELDS
+crypwt org template show database       # one template as JSON
+crypwt org template set templates.json  # replace them all (owners): {"templates": [...]}
+crypwt secret set prod-db -t tpl:database   # prompts for the template's fields
+```
+
+A template file looks like this:
+
+```json
+{
+  "templates": [
+    {
+      "id": "database",
+      "name": "Database",
+      "fields": [
+        { "key": "host", "label": "Host", "sensitive": false, "required": true },
+        { "key": "password", "label": "Password", "sensitive": true, "required": true },
+        { "key": "ca", "label": "CA bundle", "sensitive": false, "multiline": true }
+      ]
+    }
+  ]
+}
+```
 
 ## Tags and favourites
 
@@ -347,6 +383,7 @@ crypwt org remove dev@example.com
 crypwt org audit                  # owners only; --user dev@example.com to narrow
 crypwt org policy                 # security policy; owners change it with --require-2fa on etc.
 crypwt org rename "Acme Inc"
+crypwt org templates              # secret templates; owners replace them: org template set file.json
 crypwt org delete acme            # only when it has no projects
 
 # projects (in the selected org; --org overrides)
@@ -442,7 +479,7 @@ The log belongs to the organization and only **org owners** can read it, on the 
 - A deleted project's events stay in the log under its name, listed under **Deleted projects** in the project filter.
 - An org owner sees an **Audit log** link on each project page, which opens the log filtered to that project.
 
-Recorded actions include `org.create`, `org.policy`, `org.member_add`, `org.webhook_add`, `org.webhook_remove`, `org.member_remove`, `org.member_role`, `org.invite`, `project.create`, `project.update`, `project.delete`, `member.share`, `member.invite`, `member.remove`, `member.role`, `member.key_handover`, `project.rotate_key`, `secret.create`, `secret.update`, `secret.rename`, `secret.read`, `secret.read_many`, `secret.delete`, `attachment.add`, `attachment.read`, `attachment.delete`, and `admin.user_delete` or `account.delete` when a member's account is deleted. A deleted person's entries keep their email address.
+Recorded actions include `org.create`, `org.policy`, `org.member_add`, `org.webhook_add`, `org.webhook_remove`, `org.templates`, `org.member_remove`, `org.member_role`, `org.invite`, `project.create`, `project.update`, `project.delete`, `member.share`, `member.invite`, `member.remove`, `member.role`, `member.key_handover`, `project.rotate_key`, `secret.create`, `secret.update`, `secret.rename`, `secret.read`, `secret.read_many`, `secret.delete`, `attachment.add`, `attachment.read`, `attachment.delete`, and `admin.user_delete` or `account.delete` when a member's account is deleted. A deleted person's entries keep their email address.
 
 ## Notifications and webhooks
 
