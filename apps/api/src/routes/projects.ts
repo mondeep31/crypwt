@@ -275,13 +275,20 @@ export function projectRoutes(deps: Deps) {
       .from(schema.secretVersions)
       .innerJoin(schema.secrets, eq(schema.secrets.id, schema.secretVersions.secretId))
       .where(eq(schema.secrets.projectId, projectId));
+    const attachments = await db
+      .select({
+        id: schema.secretAttachments.id,
+        secretId: schema.secretAttachments.secretId,
+        wrappedKey: schema.secretAttachments.wrappedKey,
+      })
+      .from(schema.secretAttachments)
+      .where(eq(schema.secretAttachments.projectId, projectId));
     await audit(db, auth, { action: 'project.rotation_read', projectId });
     const material: RotationMaterial = {
       keyVersion: project.keyVersion,
       members,
       secrets: versions,
-      // Filled in by the attachments feature.
-      attachments: [],
+      attachments,
     };
     return c.json(material);
   });
@@ -344,6 +351,20 @@ export function projectRoutes(deps: Deps) {
           throw conflict('secrets changed during rotation, retry', 'rotation_mismatch');
         }
 
+        // Attachment bytes stay as they are; only their data keys are re-wrapped.
+        const storedAttachments = await tx
+          .select({ id: schema.secretAttachments.id })
+          .from(schema.secretAttachments)
+          .where(eq(schema.secretAttachments.projectId, projectId));
+        const submittedAttachments = new Set(body.attachments.map((a) => a.id));
+        if (
+          submittedAttachments.size !== body.attachments.length ||
+          submittedAttachments.size !== storedAttachments.length ||
+          !storedAttachments.every((a) => submittedAttachments.has(a.id))
+        ) {
+          throw conflict('attachments changed during rotation, retry', 'rotation_mismatch');
+        }
+
         for (const member of body.members) {
           await tx
             .update(schema.projectMembers)
@@ -363,6 +384,17 @@ export function projectRoutes(deps: Deps) {
               and(
                 eq(schema.secretVersions.secretId, secret.secretId),
                 eq(schema.secretVersions.version, secret.version),
+              ),
+            );
+        }
+        for (const attachment of body.attachments) {
+          await tx
+            .update(schema.secretAttachments)
+            .set({ wrappedKey: attachment.wrappedKey, keyVersion: body.keyVersion })
+            .where(
+              and(
+                eq(schema.secretAttachments.id, attachment.id),
+                eq(schema.secretAttachments.projectId, projectId),
               ),
             );
         }

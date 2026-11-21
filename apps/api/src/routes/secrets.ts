@@ -5,7 +5,7 @@ import {
   type SecretVersionMeta,
   type SecretWithValue,
 } from '@crypwt/shared';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import type { AppEnv, Deps } from '../context';
 import type { Db, Tx } from '../db';
@@ -31,11 +31,18 @@ export function toSecretMeta(row: SecretRow): SecretMeta {
 
 export async function listSecretMeta(db: Db | Tx, projectId: string): Promise<SecretMeta[]> {
   const rows = await db
-    .select()
+    .select({
+      secret: schema.secrets,
+      // Qualified by hand: inside a subquery drizzle would leave the outer column bare.
+      attachmentCount: sql<number>`(select count(*)::int from ${schema.secretAttachments} where ${schema.secretAttachments.secretId} = ${schema.secrets}."id")`,
+    })
     .from(schema.secrets)
     .where(eq(schema.secrets.projectId, projectId))
     .orderBy(schema.secrets.label);
-  return rows.map(toSecretMeta);
+  return rows.map((row) => ({
+    ...toSecretMeta(row.secret),
+    attachmentCount: Number(row.attachmentCount),
+  }));
 }
 
 function isUniqueViolation(error: unknown): boolean {

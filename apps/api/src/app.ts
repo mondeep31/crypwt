@@ -7,6 +7,7 @@ import { HttpError } from './lib/http';
 import { mcpRoutes } from './mcp/server';
 import { accountRoutes } from './routes/account';
 import { adminRoutes } from './routes/admin';
+import { attachmentRoutes } from './routes/attachments';
 import { authRoutes } from './routes/auth';
 import { orgRoutes } from './routes/orgs';
 import { projectRoutes } from './routes/projects';
@@ -54,9 +55,10 @@ export function createApp(deps: Deps) {
     c.header('cache-control', 'no-store');
   });
 
-  // The rotation route sets its own larger limit; everything else is small.
+  // The rotation and attachment upload routes set their own larger limits; everything else is small.
   app.use('*', async (c, next) => {
     if (c.req.path.endsWith('/rotation')) return next();
+    if (c.req.method === 'POST' && /\/attachments\/?$/.test(c.req.path)) return next();
     return bodyLimit({
       maxSize: DEFAULT_BODY_LIMIT,
       onError: () => {
@@ -70,6 +72,7 @@ export function createApp(deps: Deps) {
   app.route('/v1/account', accountRoutes(deps));
   app.route('/v1/orgs', orgRoutes(deps));
   app.route('/v1/admin', adminRoutes(deps));
+  app.route('/v1/projects/:projectId/secrets/:secretId/attachments', attachmentRoutes(deps));
   app.route('/v1/projects/:projectId/secrets', secretRoutes(deps));
   // Before the project routes: their session check covers all of /v1, and opening a link is public.
   app.route('/v1', shareRoutes(deps));
