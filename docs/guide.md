@@ -12,6 +12,7 @@ A reference for everything crypwt does: the organization and project model, the 
 - [Attachments](#attachments)
 - [One-time share links](#one-time-share-links)
 - [Removing people and key rotation](#removing-people-and-key-rotation)
+- [Organization security policies](#organization-security-policies)
 - [Instance administration](#instance-administration)
 - [CLI](#cli)
 - [MCP for agents](#mcp-for-agents)
@@ -187,6 +188,35 @@ Send a secret to someone outside crypwt, for example a contractor or a vendor. T
 - Removing someone from an **organization** also removes them from every project in it, and flags each project they held a key for. It is refused while they are the only keyed owner of a project there; make someone else owner first, or delete that project.
 - Rotation stops a removed member from decrypting anything new. They may have kept what they saw, so change any secret they had access to.
 
+## Organization security policies
+
+Org owners set rules for everyone in the organization in _Organization settings → Security_, or with `crypwt org policy`. Members see the same settings read-only. Every change is recorded in the audit log as `org.policy`, with a short summary such as `require2fa=on, domains=example.com`.
+
+| Setting                   | Default | Effect                                                                                                                                                           |
+| ------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Require two-factor**    | off     | Members need an authenticator app (TOTP) or at least one passkey to open anything in the org.                                                                    |
+| **Allowed email domains** | any     | Only addresses at these domains can be added to the org, shared a project with, or invited. People already in are not affected.                                  |
+| **One-time share links**  | on      | When off, nobody can create a [one-time share link](#one-time-share-links) for a secret in the org. Existing links keep working until they expire or are used.   |
+| **Agent shares**          | allow   | `allow`: agents may share projects through MCP. `confirm`: a person must approve each agent share before the key is handed over. `off`: `share_project` refuses. |
+| **Breach check**          | off     | Lets the apps check passwords against known breaches. Only a short hash prefix leaves the device.                                                                |
+
+How two-factor is enforced:
+
+- Without a second factor, everything that reads or manages the org or its projects is refused with `mfa_required`. The dashboard shows a notice linking to account settings.
+- The org still appears in your list and can be opened, so you can see why you are blocked. You can also leave it.
+- Owners are bound by the rule too, with one exception: an owner can always change the policy. That way a lone owner who switched it on without a second factor can switch it off again.
+
+With agent shares set to `confirm`, the approval is required whatever the owner's own _Ask me before an agent share takes effect_ setting is. The dashboard shows the share in its approval banner, and the CLI asks when it next syncs.
+
+```sh
+crypwt org policy                                  # show the policy
+crypwt org policy --require-2fa on --domains example.com,example.org
+crypwt org policy --share-links off --agent-shares confirm --breach-check on
+crypwt org policy --domains none                   # allow any address again
+```
+
+The API is `PATCH /v1/orgs/:orgId` with `{ "policy": { ... } }`. Only the settings sent are changed.
+
 ## Instance administration
 
 The first account created on an instance is its **instance admin**. Admins manage accounts; like org owners, they cannot read anyone's secrets.
@@ -222,6 +252,7 @@ crypwt org add dev@example.com --role member   # or --role owner
 crypwt org role dev@example.com owner
 crypwt org remove dev@example.com
 crypwt org audit                  # owners only; --user dev@example.com to narrow
+crypwt org policy                 # security policy; owners change it with --require-2fa on etc.
 crypwt org rename "Acme Inc"
 crypwt org delete acme            # only when it has no projects
 
@@ -306,7 +337,7 @@ The log belongs to the organization and only **org owners** can read it, on the 
 - A deleted project's events stay in the log under its name, listed under **Deleted projects** in the project filter.
 - An org owner sees an **Audit log** link on each project page, which opens the log filtered to that project.
 
-Recorded actions include `org.create`, `org.member_add`, `org.webhook_add`, `org.webhook_remove`, `org.member_remove`, `org.member_role`, `org.invite`, `project.create`, `project.update`, `project.delete`, `member.share`, `member.invite`, `member.remove`, `member.role`, `member.key_handover`, `project.rotate_key`, `secret.create`, `secret.update`, `secret.rename`, `secret.read`, `secret.read_many`, `secret.delete`, `attachment.add`, `attachment.read`, `attachment.delete`, and `admin.user_delete` or `account.delete` when a member's account is deleted. A deleted person's entries keep their email address.
+Recorded actions include `org.create`, `org.policy`, `org.member_add`, `org.webhook_add`, `org.webhook_remove`, `org.member_remove`, `org.member_role`, `org.invite`, `project.create`, `project.update`, `project.delete`, `member.share`, `member.invite`, `member.remove`, `member.role`, `member.key_handover`, `project.rotate_key`, `secret.create`, `secret.update`, `secret.rename`, `secret.read`, `secret.read_many`, `secret.delete`, `attachment.add`, `attachment.read`, `attachment.delete`, and `admin.user_delete` or `account.delete` when a member's account is deleted. A deleted person's entries keep their email address.
 
 ## Notifications and webhooks
 
