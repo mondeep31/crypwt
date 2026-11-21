@@ -7,3 +7,4 @@ export * from './vault';
 export * from './ssh';
 export * from './passkey';
 export * from './share';
+export * from './export';
