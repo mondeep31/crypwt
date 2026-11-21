@@ -11,6 +11,7 @@ A reference for everything crypwt does: the organization and project model, the 
 - [Sharing and key handover](#sharing-and-key-handover)
 - [One-time share links](#one-time-share-links)
 - [Removing people and key rotation](#removing-people-and-key-rotation)
+- [Instance administration](#instance-administration)
 - [CLI](#cli)
 - [MCP for agents](#mcp-for-agents)
 - [Audit log](#audit-log)
@@ -173,6 +174,26 @@ Send a secret to someone outside crypwt, for example a contractor or a vendor. T
 - Removing someone from an **organization** also removes them from every project in it, and flags each project they held a key for. It is refused while they are the only keyed owner of a project there; make someone else owner first, or delete that project.
 - Rotation stops a removed member from decrypting anything new. They may have kept what they saw, so change any secret they had access to.
 
+## Instance administration
+
+The first account created on an instance is its **instance admin**. Admins manage accounts; like org owners, they cannot read anyone's secrets.
+
+The **Instance admin** page in the dashboard sidebar, or `crypwt admin`, lists every account. Each entry shows its organizations and projects, when it was last active, and whether it has two-factor or a passkey. From there an admin can:
+
+- **Invite** an address to register. Sharing a project or organization with a new address also invites it.
+- **Disable** an account. Its sessions end at once, it cannot sign in or use the recovery key, and its MCP tokens are refused. Memberships are kept, so **Enable** restores everything. Admins cannot disable themselves.
+- **Delete** an account. The person is removed from every organization and project:
+  - Projects they held the key of are flagged for a new key, as in [Removing people](#removing-people-and-key-rotation).
+  - Projects and organizations that **only they** belong to are deleted with the account. Nobody else could ever decrypt those projects.
+  - Deletion is refused while they are the only keyed owner of a project, or the only owner of an organization, that other people still use. Make someone else owner there first.
+  - The instance must keep at least one admin.
+
+People can delete their own account in _Account settings → Delete account_, or with `crypwt delete-account`. Both ask for the master password, and the same rules apply.
+
+A deleted person's past entries in the audit log keep their email address.
+
+Audit actions: `admin.user_disable`, `admin.user_enable`, `admin.user_delete`, `account.delete` and `instance.invite`. Deletions are also written to the log of every organization the person belonged to.
+
 ## CLI
 
 ```sh
@@ -212,6 +233,15 @@ crypwt totp add github && crypwt totp code github
 
 # agents
 crypwt token create my-agent
+
+# account
+crypwt delete-account
+
+# instance admin
+crypwt invite dev@example.com
+crypwt admin users
+crypwt admin disable dev@example.com   # or: enable
+crypwt admin delete dev@example.com
 ```
 
 `CRYPWT_ORG` and `CRYPWT_PROJECT` select an org or project for one command. `-p <project>` does the same for project commands. `crypwt --help` lists everything.
@@ -252,7 +282,7 @@ The log belongs to the organization and only **org owners** can read it, on the 
 - A deleted project's events stay in the log under its name, listed under **Deleted projects** in the project filter.
 - An org owner sees an **Audit log** link on each project page, which opens the log filtered to that project.
 
-Recorded actions include `org.create`, `org.member_add`, `org.member_remove`, `org.member_role`, `org.invite`, `project.create`, `project.update`, `project.delete`, `member.share`, `member.invite`, `member.remove`, `member.role`, `member.key_handover`, `project.rotate_key`, `secret.create`, `secret.update`, `secret.rename`, `secret.read`, `secret.read_many` and `secret.delete`.
+Recorded actions include `org.create`, `org.member_add`, `org.member_remove`, `org.member_role`, `org.invite`, `project.create`, `project.update`, `project.delete`, `member.share`, `member.invite`, `member.remove`, `member.role`, `member.key_handover`, `project.rotate_key`, `secret.create`, `secret.update`, `secret.rename`, `secret.read`, `secret.read_many`, `secret.delete`, and `admin.user_delete` or `account.delete` when a member's account is deleted. A deleted person's entries keep their email address.
 
 ## Upgrading from a version without organizations
 

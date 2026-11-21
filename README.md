@@ -33,7 +33,7 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-Open `WEB_ORIGIN` (default `http://localhost:3000`). The first account created becomes the instance admin; after that, registration needs an invite.
+Open `WEB_ORIGIN` (default `http://localhost:3000`). The first account created becomes the instance admin; after that, registration needs an invite. Admins can disable and delete accounts from the **Instance admin** page or `crypwt admin`; see [Instance administration](docs/guide.md#instance-administration).
 
 Only the dashboard port is published. The API is served under `/api` and the MCP endpoint at `/api/mcp`, so one origin covers everything. For anything beyond localhost, put a TLS-terminating proxy (Caddy, nginx, Traefik) in front, set `WEB_ORIGIN` to the `https://` URL and `TRUST_PROXY=2`.
 
@@ -60,6 +60,7 @@ crypwt totp code github
 crypwt share dev@example.com --role editor    # owner | editor | viewer
 crypwt unshare dev@example.com
 crypwt token create my-agent                  # for MCP
+crypwt admin users                            # instance admin: list, disable, enable, delete accounts
 ```
 
 `crypwt --help` lists everything. The session and the unlocked key live in the OS keychain; `crypwt lock` drops the key. For unattended use set `CRYPWT_PASSWORD`, and `CRYPWT_CREDENTIAL_STORE=file` where no keychain exists.
