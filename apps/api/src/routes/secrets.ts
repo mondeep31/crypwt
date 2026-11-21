@@ -29,18 +29,29 @@ export function toSecretMeta(row: SecretRow): SecretMeta {
   };
 }
 
-export async function listSecretMeta(db: Db | Tx, projectId: string): Promise<SecretMeta[]> {
+/** Whether the user starred the secret. Qualified by hand, like the attachment count below. */
+const starredBy = (userId: string) =>
+  sql<boolean>`exists (select 1 from ${schema.favorites} where ${schema.favorites.secretId} = ${schema.secrets}."id" and ${schema.favorites.userId} = ${userId})`;
+
+/** Without a user, `favorite` is left out (e.g. for agents, which have no stars). */
+export async function listSecretMeta(
+  db: Db | Tx,
+  projectId: string,
+  userId?: string,
+): Promise<SecretMeta[]> {
   const rows = await db
     .select({
       secret: schema.secrets,
       // Qualified by hand: inside a subquery drizzle would leave the outer column bare.
       attachmentCount: sql<number>`(select count(*)::int from ${schema.secretAttachments} where ${schema.secretAttachments.secretId} = ${schema.secrets}."id")`,
+      favorite: userId ? starredBy(userId) : sql<boolean>`false`,
     })
     .from(schema.secrets)
     .where(eq(schema.secrets.projectId, projectId))
     .orderBy(schema.secrets.label);
   return rows.map((row) => ({
     ...toSecretMeta(row.secret),
+    ...(userId ? { favorite: Boolean(row.favorite) } : {}),
     attachmentCount: Number(row.attachmentCount),
   }));
 }
@@ -78,12 +89,16 @@ export function secretRoutes(deps: Deps) {
 
     if (!withValues) {
       await requireMembership(db, projectId, auth.user.id, { role: 'viewer', allowPending: true });
-      return c.json({ secrets: await listSecretMeta(db, projectId) });
+      return c.json({ secrets: await listSecretMeta(db, projectId, auth.user.id) });
     }
 
     const { project } = await requireMembership(db, projectId, auth.user.id, { role: 'viewer' });
     const rows = await db
-      .select({ secret: schema.secrets, ciphertext: schema.secretVersions.ciphertext })
+      .select({
+        secret: schema.secrets,
+        ciphertext: schema.secretVersions.ciphertext,
+        favorite: starredBy(auth.user.id),
+      })
       .from(schema.secrets)
       .innerJoin(
         schema.secretVersions,
@@ -98,8 +113,9 @@ export function secretRoutes(deps: Deps) {
           : eq(schema.secrets.projectId, projectId),
       )
       .orderBy(schema.secrets.label);
-    const secrets: SecretWithValue[] = rows.map(({ secret, ciphertext }) => ({
+    const secrets: SecretWithValue[] = rows.map(({ secret, ciphertext, favorite }) => ({
       ...toSecretMeta(secret),
+      favorite: Boolean(favorite),
       ciphertext,
       keyVersion: project.keyVersion,
     }));
@@ -260,6 +276,27 @@ export function secretRoutes(deps: Deps) {
       .returning({ label: schema.secrets.label });
     if (!removed) throw notFound('secret not found');
     await audit(db, auth, { action: 'secret.delete', projectId, target: removed.label });
+    return c.body(null, 204);
+  });
+
+  // Stars are per user and only mark a label the member can already see: no audit entry.
+  app.put('/:secretId/favorite', async (c) => {
+    const projectId = idParam(c, 'projectId');
+    const userId = c.get('auth').user.id;
+    await requireMembership(db, projectId, userId, { role: 'viewer', allowPending: true });
+    const secret = await findSecret(projectId, idParam(c, 'secretId'));
+    await db.insert(schema.favorites).values({ userId, secretId: secret.id }).onConflictDoNothing();
+    return c.body(null, 204);
+  });
+
+  app.delete('/:secretId/favorite', async (c) => {
+    const projectId = idParam(c, 'projectId');
+    const userId = c.get('auth').user.id;
+    await requireMembership(db, projectId, userId, { role: 'viewer', allowPending: true });
+    const secret = await findSecret(projectId, idParam(c, 'secretId'));
+    await db
+      .delete(schema.favorites)
+      .where(and(eq(schema.favorites.userId, userId), eq(schema.favorites.secretId, secret.id)));
     return c.body(null, 204);
   });
 
