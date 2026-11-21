@@ -8,6 +8,8 @@ A self-hosted vault for passwords, API keys, environment files, SSH keys and MFA
 
 **[Guide](docs/guide.md)**: roles and permissions, the dashboard, SSH key validation, sharing, CLI and the MCP tool reference.
 
+**[Roadmap](docs/roadmap.md)**: what is built, known gaps, and the next steps in order.
+
 ## Organizations, projects and roles
 
 ```
