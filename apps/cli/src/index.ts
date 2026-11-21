@@ -1,6 +1,7 @@
 import { Command } from 'commander';
 import { registerAccountCommands } from './commands/account';
 import { registerAdminCommands } from './commands/admin';
+import { registerNotificationCommands } from './commands/notifications';
 import { registerOrgCommands } from './commands/orgs';
 import { registerProjectCommands } from './commands/projects';
 import { registerSecretCommands } from './commands/secrets';
@@ -23,6 +24,7 @@ registerAccountCommands(program);
 registerOrgCommands(program);
 registerProjectCommands(program);
 registerSecretCommands(program);
+registerNotificationCommands(program);
 registerAdminCommands(program);
 
 // `run` passes everything after it to the child untouched.
