@@ -17,6 +17,8 @@ import {
   wrapProjectKey,
 } from '@crypwt/crypto';
 import type { ApiClient } from './api-client';
+import { prepareItems, type ImportItem } from './import/common';
+import { toBase64, type ExportData } from './import/crypwt';
 import {
   normalizePayload,
   secretPayloadSchema,
@@ -65,6 +67,12 @@ export interface AttachmentFile {
   name: string;
   type: string;
   bytes: Uint8Array;
+}
+
+export interface ImportResult {
+  created: number;
+  /** Items that were not created, or created without some of their files. */
+  skipped: { label: string; reason: string }[];
 }
 
 export interface MaintenanceResult {
@@ -338,6 +346,83 @@ export class Vault {
 
   async removeAttachment(project: Project, secretId: string, attachmentId: string): Promise<void> {
     await this.api.attachments.remove(project.id, secretId, attachmentId);
+  }
+
+  /**
+   * Creates parsed items one by one through the normal encrypted path. Labels are made
+   * unique against the project and each other first; an item the server or validation
+   * refuses is reported in `skipped` and the rest carry on.
+   */
+  async importItems(
+    project: Project,
+    items: ImportItem[],
+    onProgress?: (done: number, total: number) => void,
+  ): Promise<ImportResult> {
+    const { secrets } = await this.api.secrets.list(project.id);
+    const prepared = prepareItems(
+      items,
+      secrets.map((s) => s.label),
+    );
+    const result: ImportResult = { created: 0, skipped: [] };
+    const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
+    for (const [index, item] of prepared.entries()) {
+      let created: SecretMeta | undefined;
+      try {
+        created = await this.createSecret(project, item);
+        result.created += 1;
+      } catch (error) {
+        result.skipped.push({ label: item.label, reason: reason(error) });
+      }
+      for (const file of created ? (item.attachments ?? []) : []) {
+        try {
+          await this.addAttachment(project, created!.id, file);
+        } catch (error) {
+          result.skipped.push({
+            label: item.label,
+            reason: `file "${file.name}" not attached: ${reason(error)}`,
+          });
+        }
+      }
+      onProgress?.(index + 1, prepared.length);
+    }
+    return result;
+  }
+
+  /**
+   * Decrypts whole projects, attachments included, into the plain export structure.
+   * Callers seal it with an export password (see sealExport) before it leaves memory.
+   */
+  async exportProjects(
+    projects: Project[],
+    onProgress?: (done: number, total: number) => void,
+  ): Promise<ExportData> {
+    const data: ExportData = {
+      format: 'crypwt-export',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      projects: [],
+    };
+    for (const [index, project] of projects.entries()) {
+      const secrets = [];
+      for (const secret of await this.readAll(project)) {
+        const attachments = [];
+        if (secret.attachmentCount !== 0) {
+          for (const info of await this.listAttachments(project, secret.id)) {
+            const file = await this.readAttachment(project, secret.id, info.id);
+            attachments.push({ name: file.name, type: file.type, data: toBase64(file.bytes) });
+          }
+        }
+        secrets.push({
+          label: secret.label,
+          type: secret.type,
+          payload: secret.payload,
+          attachments,
+        });
+      }
+      data.projects.push({ name: project.name, description: project.description, secrets });
+      onProgress?.(index + 1, projects.length);
+    }
+    return data;
   }
 
   /** Hands the project key to members whose access was granted but not yet keyed. */
