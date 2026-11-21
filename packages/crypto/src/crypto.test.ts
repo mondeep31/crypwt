@@ -4,17 +4,22 @@ import {
   base32Encode,
   createAccount,
   decrypt,
+  decryptAttachment,
+  decryptAttachmentMeta,
   decryptSecret,
   DecryptionError,
   derivePasswordKeys,
   deriveRecoveryKeys,
   encrypt,
+  encryptAttachment,
+  encryptAttachmentMeta,
   encryptSecret,
   enrollPassword,
   fingerprint,
   fromBase64Url,
   generateKeyPair,
   generateProjectKey,
+  newAttachmentKey,
   parseTotp,
   randomBytes,
   seal,
@@ -22,11 +27,13 @@ import {
   totp,
   unseal,
   unwrapAccountKey,
+  unwrapAttachmentKey,
   unwrapAccountKeyWithRecovery,
   unwrapPrivateKey,
   unwrapProjectKey,
   utf8Encode,
   verifyTotp,
+  wrapAttachmentKey,
   wrapProjectKey,
   type KdfParams,
 } from './index';
@@ -216,6 +223,55 @@ describe('projects and secrets', () => {
       DecryptionError,
     );
     expect(() => decryptSecret(generateProjectKey(), at, ciphertext)).toThrow(DecryptionError);
+  });
+});
+
+describe('attachments', () => {
+  const projectId = '2f1c9a60-0000-4000-8000-000000000001';
+  const secretId = '2f1c9a60-0000-4000-8000-000000000002';
+  const attachmentId = '2f1c9a60-0000-4000-8000-000000000003';
+  const at = { projectId, secretId, attachmentId };
+
+  it('wraps a data key bound to project, attachment and key version', () => {
+    const projectKey = generateProjectKey();
+    const dataKey = newAttachmentKey();
+    const keyAt = { projectId, attachmentId, keyVersion: 1 };
+    const wrapped = wrapAttachmentKey(projectKey, keyAt, dataKey);
+    expect(unwrapAttachmentKey(projectKey, keyAt, wrapped)).toEqual(dataKey);
+    expect(() => unwrapAttachmentKey(projectKey, { ...keyAt, keyVersion: 2 }, wrapped)).toThrow(
+      DecryptionError,
+    );
+    expect(() =>
+      unwrapAttachmentKey(projectKey, { ...keyAt, attachmentId: secretId }, wrapped),
+    ).toThrow(DecryptionError);
+    expect(() => unwrapAttachmentKey(generateProjectKey(), keyAt, wrapped)).toThrow(
+      DecryptionError,
+    );
+  });
+
+  it('binds file bytes and meta to their project, secret and id', () => {
+    const dataKey = newAttachmentKey();
+    const bytes = new Uint8Array([0, 1, 2, 250, 255, 7]);
+    const ciphertext = encryptAttachment(dataKey, at, bytes);
+    expect(decryptAttachment(dataKey, at, ciphertext)).toEqual(bytes);
+    for (const other of [
+      { ...at, projectId: secretId },
+      { ...at, secretId: projectId },
+      { ...at, attachmentId: secretId },
+    ]) {
+      expect(() => decryptAttachment(dataKey, other, ciphertext)).toThrow(DecryptionError);
+    }
+    expect(() => decryptAttachment(newAttachmentKey(), at, ciphertext)).toThrow(DecryptionError);
+
+    const meta = encryptAttachmentMeta(dataKey, at, { name: 'id_rsa.pem', type: 'text/plain' });
+    expect(meta).not.toContain('id_rsa');
+    expect(decryptAttachmentMeta(dataKey, at, meta)).toEqual({
+      name: 'id_rsa.pem',
+      type: 'text/plain',
+    });
+    // Meta and bytes use distinct contexts, so one cannot stand in for the other.
+    expect(() => decryptAttachment(dataKey, at, meta)).toThrow(DecryptionError);
+    expect(() => decryptAttachmentMeta(dataKey, at, ciphertext)).toThrow(DecryptionError);
   });
 });
 

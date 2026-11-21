@@ -1,4 +1,4 @@
-import { decrypt, encrypt, KEY_LENGTH } from './aead';
+import { decrypt, DecryptionError, encrypt, KEY_LENGTH } from './aead';
 import {
   base32Decode,
   base32Encode,
@@ -26,6 +26,12 @@ const CONTEXT = {
     `crypwt/project-key/v1|${projectId}|${keyVersion}`,
   secret: (projectId: string, secretId: string, version: number) =>
     `crypwt/secret/v1|${projectId}|${secretId}|${version}`,
+  attachmentKey: (projectId: string, attachmentId: string, keyVersion: number) =>
+    `crypwt/attachment-key/v1|${projectId}|${attachmentId}|${keyVersion}`,
+  attachment: (projectId: string, secretId: string, attachmentId: string) =>
+    `crypwt/attachment/v1|${projectId}|${secretId}|${attachmentId}`,
+  attachmentMeta: (projectId: string, secretId: string, attachmentId: string) =>
+    `crypwt/attachment-meta/v1|${projectId}|${secretId}|${attachmentId}`,
 } as const;
 
 export interface PasswordKeys {
@@ -195,4 +201,110 @@ export function decryptSecret(
     CONTEXT.secret(at.projectId, at.secretId, at.version),
   );
   return JSON.parse(utf8Decode(plaintext));
+}
+
+/*
+ * Attachments. Each file has its own random data key that encrypts the bytes and the
+ * name/type. Only the data key is wrapped under the project key, so a key rotation re-wraps
+ * a few bytes per file instead of re-encrypting the file. Contexts bind the file to its
+ * project, secret and id, and the wrapped key to its project, id and key version.
+ */
+
+export interface AttachmentKeyLocator {
+  projectId: string;
+  attachmentId: string;
+  keyVersion: number;
+}
+
+export interface AttachmentLocator {
+  projectId: string;
+  secretId: string;
+  attachmentId: string;
+}
+
+export interface AttachmentMeta {
+  name: string;
+  type: string;
+}
+
+export function newAttachmentKey(): Uint8Array {
+  return randomBytes(KEY_LENGTH);
+}
+
+export function wrapAttachmentKey(
+  projectKey: Uint8Array,
+  at: AttachmentKeyLocator,
+  dataKey: Uint8Array,
+): string {
+  return encrypt(
+    projectKey,
+    dataKey,
+    CONTEXT.attachmentKey(at.projectId, at.attachmentId, at.keyVersion),
+  );
+}
+
+export function unwrapAttachmentKey(
+  projectKey: Uint8Array,
+  at: AttachmentKeyLocator,
+  wrappedKey: string,
+): Uint8Array {
+  const key = decrypt(
+    projectKey,
+    wrappedKey,
+    CONTEXT.attachmentKey(at.projectId, at.attachmentId, at.keyVersion),
+  );
+  if (key.length !== KEY_LENGTH) throw new DecryptionError('malformed attachment key');
+  return key;
+}
+
+export function encryptAttachment(
+  dataKey: Uint8Array,
+  at: AttachmentLocator,
+  bytes: Uint8Array,
+): string {
+  return encrypt(dataKey, bytes, CONTEXT.attachment(at.projectId, at.secretId, at.attachmentId));
+}
+
+export function decryptAttachment(
+  dataKey: Uint8Array,
+  at: AttachmentLocator,
+  ciphertext: string,
+): Uint8Array {
+  return decrypt(
+    dataKey,
+    ciphertext,
+    CONTEXT.attachment(at.projectId, at.secretId, at.attachmentId),
+  );
+}
+
+export function encryptAttachmentMeta(
+  dataKey: Uint8Array,
+  at: AttachmentLocator,
+  meta: AttachmentMeta,
+): string {
+  return encrypt(
+    dataKey,
+    utf8Encode(JSON.stringify({ name: meta.name, type: meta.type })),
+    CONTEXT.attachmentMeta(at.projectId, at.secretId, at.attachmentId),
+  );
+}
+
+export function decryptAttachmentMeta(
+  dataKey: Uint8Array,
+  at: AttachmentLocator,
+  ciphertext: string,
+): AttachmentMeta {
+  const raw = JSON.parse(
+    utf8Decode(
+      decrypt(
+        dataKey,
+        ciphertext,
+        CONTEXT.attachmentMeta(at.projectId, at.secretId, at.attachmentId),
+      ),
+    ),
+  ) as Partial<AttachmentMeta>;
+  return {
+    name: typeof raw.name === 'string' ? raw.name : 'file',
+    type: typeof raw.type === 'string' ? raw.type : '',
+  };
 }
