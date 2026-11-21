@@ -21,6 +21,7 @@ import type {
 } from './schemas';
 import type {
   Account,
+  AdminUser,
   ApiErrorBody,
   ApiTokenInfo,
   AuditFilters,
@@ -172,9 +173,18 @@ export function createApiClient(options: ApiClientOptions) {
       createToken: (body: CreateTokenRequest) =>
         post<{ token: string; info: ApiTokenInfo }>('/v1/account/tokens', body),
       revokeToken: (id: string) => request<void>('DELETE', `/v1/account/tokens/${id}`),
+      /** Permanently deletes this account. Needs the master password. */
+      delete: (authKey: string) => post<void>('/v1/account/delete', { authKey }),
     },
     admin: {
       invite: (email: string) => post<ShareResponse>('/v1/admin/invites', { email }),
+      users: () => get<{ users: AdminUser[] }>('/v1/admin/users'),
+      disableUser: (id: string) =>
+        post<AdminUser>(`/v1/admin/users/${encodeURIComponent(id)}/disable`),
+      enableUser: (id: string) =>
+        post<AdminUser>(`/v1/admin/users/${encodeURIComponent(id)}/enable`),
+      deleteUser: (id: string) =>
+        request<void>('DELETE', `/v1/admin/users/${encodeURIComponent(id)}`),
     },
     orgs: {
       list: () => get<{ orgs: Org[] }>('/v1/orgs'),

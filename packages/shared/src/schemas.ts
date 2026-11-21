@@ -205,6 +205,9 @@ export const fulfilKeyRequest = z.object({
   keyVersion: z.number().int().min(1),
 });
 export const instanceInviteRequest = z.object({ email: emailSchema });
+/** Deleting your own account is checked against the master password. */
+export const deleteAccountRequest = z.object({ authKey: key32Schema });
+export type DeleteAccountRequest = z.infer<typeof deleteAccountRequest>;
 
 export const createSecretRequest = z.object({
   id: idSchema,

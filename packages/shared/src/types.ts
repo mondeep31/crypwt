@@ -133,6 +133,24 @@ export interface ApiTokenInfo {
   expiresAt: string | null;
 }
 
+/** A user as an instance admin sees them. Holds no key material. */
+export interface AdminUser {
+  id: string;
+  email: string;
+  isAdmin: boolean;
+  totpEnabled: boolean;
+  passkeys: number;
+  orgs: number;
+  projects: number;
+  /** Projects where this person is the only owner holding the key; they block deletion. */
+  soleKeyedOwnerOf: string[];
+  /** Organizations where this person is the only owner; they block deletion. */
+  soleOrgOwnerOf: string[];
+  lastActiveAt: string | null;
+  disabledAt: string | null;
+  createdAt: string;
+}
+
 export interface Org {
   id: string;
   name: string;
