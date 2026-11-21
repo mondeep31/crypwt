@@ -52,7 +52,8 @@ export default function ProjectPage() {
   const canManage = canManageProject(project.role, project.orgRole);
   const tabs: { id: Tab; label: string; count?: number }[] = [];
   if (member) tabs.push({ id: 'secrets', label: 'Secrets', count: project.secretCount });
-  tabs.push({ id: 'members', label: 'Members', count: project.memberCount });
+  // A personal vault project is never shared, so it has no members to manage.
+  if (!project.personal) tabs.push({ id: 'members', label: 'Members', count: project.memberCount });
   if (canManage) tabs.push({ id: 'settings', label: 'Settings' });
   const current = tab && tabs.some((t) => t.id === tab) ? tab : tabs[0]!.id;
 
@@ -85,9 +86,10 @@ export default function ProjectPage() {
         description={project.description || undefined}
         actions={
           <>
-            {member && <WatchToggle key={project.id} project={project} />}
+            {/* Only you can change a personal vault, so there is nothing to watch. */}
+            {member && !project.personal && <WatchToggle key={project.id} project={project} />}
             {/* The audit log is org-wide and for org owners; this opens it on this project. */}
-            {project.orgRole === 'owner' && (
+            {project.orgRole === 'owner' && !project.personal && (
               <Link
                 href={orgPath(org.id, `/audit?project=${project.id}`)}
                 className="flex items-center gap-1.5 text-[13px] font-medium text-muted hover:text-fg"

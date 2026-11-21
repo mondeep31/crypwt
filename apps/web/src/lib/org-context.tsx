@@ -8,10 +8,11 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
-import { api, errorMessage } from './vault-context';
+import { api, errorMessage, useVault } from './vault-context';
 
 const LAST_ORG_KEY = 'crypwt:last-org';
 
@@ -115,6 +116,14 @@ export function OrgProvider({ children }: { children: ReactNode }) {
     await loadOrgs();
     if (currentOrgId) await loadProjects(currentOrgId);
   }, [loadOrgs, loadProjects, currentOrgId]);
+
+  // The vault may set up the personal vault project just after the lists first loaded.
+  const { orgsVersion } = useVault();
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
+  useEffect(() => {
+    if (orgsVersion > 0) void refreshRef.current();
+  }, [orgsVersion]);
 
   const value = useMemo<OrgContextValue>(
     () => ({

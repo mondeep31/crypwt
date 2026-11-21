@@ -21,7 +21,22 @@ import {
   UserIcon,
   UsersIcon,
 } from './icons';
-import { Avatar, cx } from './ui';
+import { Avatar, Badge, cx } from './ui';
+
+/** Stands in for the avatar of the personal vault org. */
+function PersonalMark({ size = 'md' }: { size?: 'sm' | 'md' }) {
+  return (
+    <span
+      className={cx(
+        'flex shrink-0 items-center justify-center rounded-md border border-line-strong bg-raised text-muted',
+        size === 'sm' ? 'size-5' : 'size-7',
+      )}
+      aria-hidden
+    >
+      <LockIcon width={size === 'sm' ? 11 : 14} height={size === 'sm' ? 11 : 14} />
+    </span>
+  );
+}
 
 function OrgSwitcher({ onNewOrg, onNavigate }: { onNewOrg: () => void; onNavigate: () => void }) {
   const { orgs, currentOrg } = useOrgs();
@@ -48,6 +63,9 @@ function OrgSwitcher({ onNewOrg, onNavigate }: { onNewOrg: () => void; onNavigat
     };
   }, [open]);
 
+  // The personal vault always comes first.
+  const sorted = orgs && [...orgs.filter((o) => o.personal), ...orgs.filter((o) => !o.personal)];
+
   const choose = (org: Org) => {
     setOpen(false);
     onNavigate();
@@ -63,16 +81,24 @@ function OrgSwitcher({ onNewOrg, onNavigate }: { onNewOrg: () => void; onNavigat
         onClick={() => setOpen((v) => !v)}
         className="flex w-full items-center gap-2.5 rounded-lg border border-line bg-surface px-2.5 py-2 text-left transition-colors hover:border-line-strong hover:bg-raised"
       >
-        {currentOrg ? <Avatar name={currentOrg.name} /> : <span className="size-7" />}
+        {currentOrg?.personal ? (
+          <PersonalMark />
+        ) : currentOrg ? (
+          <Avatar name={currentOrg.name} />
+        ) : (
+          <span className="size-7" />
+        )}
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] font-semibold">
             {currentOrg?.name ?? 'No organization'}
           </span>
           <span className="block text-[11px] text-muted">
             {currentOrg
-              ? currentOrg.role === 'owner'
-                ? 'Owner'
-                : 'Member'
+              ? currentOrg.personal
+                ? 'Only you'
+                : currentOrg.role === 'owner'
+                  ? 'Owner'
+                  : 'Member'
               : 'Create one to start'}
           </span>
         </span>
@@ -88,7 +114,7 @@ function OrgSwitcher({ onNewOrg, onNavigate }: { onNewOrg: () => void; onNavigat
             Organizations
           </p>
           <div className="max-h-64 overflow-y-auto">
-            {orgs?.map((org) => (
+            {sorted?.map((org) => (
               <button
                 key={org.id}
                 role="menuitem"
@@ -96,8 +122,9 @@ function OrgSwitcher({ onNewOrg, onNavigate }: { onNewOrg: () => void; onNavigat
                 onClick={() => choose(org)}
                 className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-[13px] hover:bg-hover"
               >
-                <Avatar name={org.name} size="sm" />
+                {org.personal ? <PersonalMark size="sm" /> : <Avatar name={org.name} size="sm" />}
                 <span className="min-w-0 flex-1 truncate">{org.name}</span>
+                {org.personal && <Badge>Personal</Badge>}
                 {org.id === currentOrg?.id && <CheckIcon className="text-accent" />}
               </button>
             ))}
@@ -188,15 +215,17 @@ export function Sidebar({ onNavigate }: { onNavigate: () => void }) {
             >
               Projects
             </NavItem>
-            <NavItem
-              href={orgPath(currentOrg.id, '/members')}
-              icon={<UsersIcon />}
-              onNavigate={onNavigate}
-              trailing={<span className="text-[11px] text-faint">{currentOrg.memberCount}</span>}
-            >
-              Members
-            </NavItem>
-            {currentOrg.role === 'owner' && (
+            {!currentOrg.personal && (
+              <NavItem
+                href={orgPath(currentOrg.id, '/members')}
+                icon={<UsersIcon />}
+                onNavigate={onNavigate}
+                trailing={<span className="text-[11px] text-faint">{currentOrg.memberCount}</span>}
+              >
+                Members
+              </NavItem>
+            )}
+            {currentOrg.role === 'owner' && !currentOrg.personal && (
               <NavItem
                 href={orgPath(currentOrg.id, '/audit')}
                 icon={<ActivityIcon />}

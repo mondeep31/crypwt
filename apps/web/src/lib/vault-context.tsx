@@ -122,8 +122,10 @@ type State =
 
 interface VaultContext {
   state: State;
-  /** Agent-created shares this account has chosen to confirm by hand. */
+  /** Agent-created shares this account, or the project's org, wants confirmed by hand. */
   pendingShares: KeyRequest[];
+  /** Goes up when unlocking set up something org and project lists should show. */
+  orgsVersion: number;
   login(email: string, password: string, totpCode?: string): Promise<void>;
   /** Signs in and unlocks with a passkey instead of the master password. */
   loginWithPasskey(): Promise<void>;
@@ -159,6 +161,7 @@ const sameRequest = (a: KeyRequest, b: KeyRequest) =>
 export function VaultProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<State>({ status: 'loading' });
   const [pendingShares, setPendingShares] = useState<KeyRequest[]>([]);
+  const [orgsVersion, setOrgsVersion] = useState(0);
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -183,6 +186,11 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       setState(next);
       stateRef.current = next;
       void sync();
+      // The personal vault's project needs a key, which only a client can make.
+      vault.ensurePersonalProject().then(
+        (created) => created && setOrgsVersion((v) => v + 1),
+        () => undefined, // Not worth interrupting unlock for; tried again next time.
+      );
     },
     [sync],
   );
@@ -372,6 +380,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     () => ({
       state,
       pendingShares,
+      orgsVersion,
       login,
       loginWithPasskey,
       register,
@@ -387,6 +396,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     [
       state,
       pendingShares,
+      orgsVersion,
       login,
       loginWithPasskey,
       register,

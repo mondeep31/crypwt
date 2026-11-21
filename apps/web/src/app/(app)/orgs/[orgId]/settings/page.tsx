@@ -90,7 +90,7 @@ export default function OrgSettingsPage() {
       <PageHeader title="Organization settings" />
       <ErrorText>{error}</ErrorText>
 
-      {isOwner && (
+      {isOwner && !org.personal && (
         <Section title="General">
           <Panel className="p-4">
             <form onSubmit={rename} className="space-y-4">
@@ -123,46 +123,57 @@ export default function OrgSettingsPage() {
       <OrgSecuritySection />
       {isOwner && <OrgWebhooksSection orgId={org.id} />}
 
-      <Section title={isOwner ? 'Danger zone' : 'Membership'}>
-        <Panel className="divide-y divide-line border-danger/30">
-          <div className="flex flex-wrap items-center justify-between gap-4 p-4">
-            <div>
-              <p className="font-semibold">Leave this organization</p>
-              <Muted>
-                {!lastOwner
-                  ? 'You are removed from its projects too.'
-                  : org.memberCount > 1
-                    ? 'You are its only owner. Make another member owner first, on the Members page.'
-                    : org.projectCount > 0
-                      ? 'You are its only member. Add another owner, or delete its projects and then the organization.'
-                      : 'You are its only member. Add another owner, or delete the organization below.'}
-              </Muted>
-            </div>
-            <Button variant="danger" disabled={lastOwner} onClick={() => void leave()}>
-              Leave
-            </Button>
-          </div>
-          {isOwner && (
+      {org.personal ? (
+        <Section title="Personal vault">
+          <Panel className="p-4">
+            <Muted>
+              Only you can open this organization. It cannot be shared, renamed or deleted, and it
+              is removed with your account. One-time share links still work for its secrets.
+            </Muted>
+          </Panel>
+        </Section>
+      ) : (
+        <Section title={isOwner ? 'Danger zone' : 'Membership'}>
+          <Panel className="divide-y divide-line border-danger/30">
             <div className="flex flex-wrap items-center justify-between gap-4 p-4">
               <div>
-                <p className="font-semibold">Delete this organization</p>
+                <p className="font-semibold">Leave this organization</p>
                 <Muted>
-                  {org.projectCount > 0
-                    ? `Delete its ${org.projectCount} project(s) first.`
-                    : 'It has no projects, so it can be deleted.'}
+                  {!lastOwner
+                    ? 'You are removed from its projects too.'
+                    : org.memberCount > 1
+                      ? 'You are its only owner. Make another member owner first, on the Members page.'
+                      : org.projectCount > 0
+                        ? 'You are its only member. Add another owner, or delete its projects and then the organization.'
+                        : 'You are its only member. Add another owner, or delete the organization below.'}
                 </Muted>
               </div>
-              <Button
-                variant="danger"
-                disabled={org.projectCount > 0}
-                onClick={() => void remove()}
-              >
-                Delete
+              <Button variant="danger" disabled={lastOwner} onClick={() => void leave()}>
+                Leave
               </Button>
             </div>
-          )}
-        </Panel>
-      </Section>
+            {isOwner && (
+              <div className="flex flex-wrap items-center justify-between gap-4 p-4">
+                <div>
+                  <p className="font-semibold">Delete this organization</p>
+                  <Muted>
+                    {org.projectCount > 0
+                      ? `Delete its ${org.projectCount} project(s) first.`
+                      : 'It has no projects, so it can be deleted.'}
+                  </Muted>
+                </div>
+                <Button
+                  variant="danger"
+                  disabled={org.projectCount > 0}
+                  onClick={() => void remove()}
+                >
+                  Delete
+                </Button>
+              </div>
+            )}
+          </Panel>
+        </Section>
+      )}
     </div>
   );
 }
