@@ -59,11 +59,12 @@ export const labelSchema = z
   .min(1)
   .max(120)
   .regex(/^[^\p{Cc}]+$/u, 'control characters are not allowed');
+/** A built-in type id such as `login`, or `tpl:<template id>` for an org template. */
 export const secretTypeSchema = z
   .string()
   .min(1)
-  .max(40)
-  .regex(/^[a-z][a-z0-9_]*$/);
+  .max(44)
+  .regex(/^(?:[a-z][a-z0-9_]*|tpl:[a-z0-9][a-z0-9-]{0,39})$/);
 
 const passwordEnrollment = {
   authKey: key32Schema,

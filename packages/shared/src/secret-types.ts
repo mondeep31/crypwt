@@ -5,6 +5,7 @@ import {
   type SshKeyInfo,
 } from '@crypwt/crypto';
 import { z } from 'zod';
+import { TEMPLATE_PREFIX, type OrgTemplate } from './schemas';
 
 export interface FieldDef {
   key: string;
@@ -104,8 +105,29 @@ export const SECRET_TYPES: readonly SecretTypeDef[] = [
 
 const CUSTOM = SECRET_TYPES.find((t) => t.id === 'custom')!;
 
-/** Unknown type ids are treated as freeform, so new types need no server change. */
-export function secretType(id: string): SecretTypeDef {
+/** The type id a secret made from an org template carries, e.g. `tpl:database`. */
+export const templateTypeId = (templateId: string) => `${TEMPLATE_PREFIX}${templateId}`;
+
+/** Turns an org template into a type with exactly the template's fields. */
+export function templateType(template: OrgTemplate): SecretTypeDef {
+  return {
+    id: templateTypeId(template.id),
+    name: template.name,
+    freeform: false,
+    fields: template.fields.map((f) => ({ ...f })),
+  };
+}
+
+/**
+ * Unknown type ids are treated as freeform, so new types need no server change. `tpl:<id>`
+ * resolves against the org's templates; a template that was deleted (or not passed) falls
+ * back to freeform too, so its secrets stay readable and editable.
+ */
+export function secretType(id: string, templates?: readonly OrgTemplate[]): SecretTypeDef {
+  if (id.startsWith(TEMPLATE_PREFIX)) {
+    const template = templates?.find((t) => templateTypeId(t.id) === id);
+    if (template) return templateType(template);
+  }
   return SECRET_TYPES.find((t) => t.id === id) ?? { ...CUSTOM, id, name: id };
 }
 
@@ -150,16 +172,24 @@ export function hasTag(payload: SecretPayload, tag: string): boolean {
 }
 
 /** Applies the type's canonical form (e.g. key line endings). Call before validating or saving. */
-export function normalizePayload(typeId: string, payload: SecretPayload): SecretPayload {
-  const type = secretType(typeId);
+export function normalizePayload(
+  typeId: string,
+  payload: SecretPayload,
+  templates?: readonly OrgTemplate[],
+): SecretPayload {
+  const type = secretType(typeId, templates);
   const { tags: rawTags, ...rest } = payload;
   const tags = normalizeTags(rawTags);
   const normalized: SecretPayload = { ...rest, ...(tags.length > 0 ? { tags } : {}) };
   return type.normalize ? { ...normalized, fields: type.normalize(normalized.fields) } : normalized;
 }
 
-export function validatePayload(typeId: string, payload: SecretPayload): string | null {
-  const type = secretType(typeId);
+export function validatePayload(
+  typeId: string,
+  payload: SecretPayload,
+  templates?: readonly OrgTemplate[],
+): string | null {
+  const type = secretType(typeId, templates);
   for (const field of type.fields) {
     if (field.required && !payload.fields[field.key]) return `${field.label} is required`;
   }
@@ -200,7 +230,11 @@ export function sshKeySummary(fields: Record<string, string>): SshKeySummary | n
   }
 }
 
-export function isSensitive(typeId: string, fieldKey: string): boolean {
-  const field = secretType(typeId).fields.find((f) => f.key === fieldKey);
+export function isSensitive(
+  typeId: string,
+  fieldKey: string,
+  templates?: readonly OrgTemplate[],
+): boolean {
+  const field = secretType(typeId, templates).fields.find((f) => f.key === fieldKey);
   return field ? field.sensitive : true;
 }

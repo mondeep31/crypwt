@@ -26,7 +26,7 @@ import {
   validatePayload,
   type SecretPayload,
 } from './secret-types';
-import { MAX_ATTACHMENT_BYTES, type CreateShareRequest } from './schemas';
+import { MAX_ATTACHMENT_BYTES, type CreateShareRequest, type OrgTemplate } from './schemas';
 import { sealShare } from './share';
 import type {
   Account,
@@ -74,6 +74,11 @@ export interface ImportResult {
   created: number;
   /** Items that were not created, or created without some of their files. */
   skipped: { label: string; reason: string }[];
+}
+
+export interface SecretWriteOptions {
+  /** The org's templates, so a `tpl:` secret's required fields are checked before saving. */
+  templates?: readonly OrgTemplate[];
 }
 
 export interface MaintenanceResult {
@@ -196,8 +201,9 @@ export class Vault {
   async createSecret(
     project: Project,
     input: { label: string; type: string; payload: SecretPayload },
+    options: SecretWriteOptions = {},
   ): Promise<SecretMeta> {
-    const payload = prepare(input.type, input.payload);
+    const payload = prepare(input.type, input.payload, options.templates);
     const id = crypto.randomUUID();
     return this.api.secrets.create(project.id, {
       id,
@@ -216,10 +222,11 @@ export class Vault {
     project: Project,
     secret: SecretMeta,
     changes: { label?: string; payload?: SecretPayload },
+    options: SecretWriteOptions = {},
   ): Promise<SecretMeta> {
     let value;
     if (changes.payload) {
-      const payload = prepare(secret.type, changes.payload);
+      const payload = prepare(secret.type, changes.payload, options.templates);
       const version = secret.version + 1;
       value = {
         version,
@@ -542,11 +549,15 @@ export class Vault {
   }
 }
 
-function prepare(type: string, input: SecretPayload): SecretPayload {
+function prepare(
+  type: string,
+  input: SecretPayload,
+  templates?: readonly OrgTemplate[],
+): SecretPayload {
   // Tags are cleaned before parsing, so a stray blank or duplicate chip is dropped, not rejected.
   const cleaned = { ...input, tags: normalizeTags(input.tags) };
-  const payload = normalizePayload(type, secretPayloadSchema.parse(cleaned));
-  const problem = validatePayload(type, payload);
+  const payload = normalizePayload(type, secretPayloadSchema.parse(cleaned), templates);
+  const problem = validatePayload(type, payload, templates);
   if (problem) throw new Error(problem);
   return payload;
 }
