@@ -121,7 +121,7 @@ export default function OrgSettingsPage() {
       )}
 
       <OrgSecuritySection />
-      {isOwner && <OrgWebhooksSection orgId={org.id} />}
+      {isOwner && !org.personal && <OrgWebhooksSection orgId={org.id} />}
 
       {org.personal ? (
         <Section title="Personal vault">
