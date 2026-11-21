@@ -133,7 +133,7 @@ describe('instance administration', () => {
 
     await admin.api.admin.deleteUser(id(bob));
 
-    expect((await admin.api.orgs.list()).orgs.map((o) => o.name)).toEqual(['Acme']);
+    expect((await admin.api.orgs.list()).orgs.map((o) => o.name)).toEqual(['Personal', 'Acme']);
     expect((await failure(admin.api.projects.get(lonely.id))).status).toBe(404);
     const actions = (await admin.api.orgs.audit(shared.id)).entries.map((e) => e.action);
     // Both are written in one transaction, so their order in the log is not fixed.

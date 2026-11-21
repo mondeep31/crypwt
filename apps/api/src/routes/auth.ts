@@ -19,6 +19,7 @@ import type { AppEnv, Deps, UserRow } from '../context';
 import type { Db, Tx } from '../db';
 import { schema } from '../db';
 import { audit } from '../lib/audit';
+import { PERSONAL_ORG_NAME } from '../services/orgs';
 import { conflict, forbidden, HttpError, parseBody, unauthorized } from '../lib/http';
 import {
   decoySalt,
@@ -148,6 +149,16 @@ export function authRoutes(deps: Deps) {
         })
         .returning();
       const user = created as UserRow;
+
+      // Every account starts with a personal vault: an org only they will ever be in.
+      // Its project and key are created by the client, which holds the keys.
+      const [personal] = await tx
+        .insert(schema.organizations)
+        .values({ name: PERSONAL_ORG_NAME, personal: true, createdBy: user.id })
+        .returning({ id: schema.organizations.id });
+      await tx
+        .insert(schema.orgMembers)
+        .values({ orgId: personal!.id, userId: user.id, role: 'owner' });
 
       if (invited) {
         // Every pending grant for this address becomes a membership: org invites join

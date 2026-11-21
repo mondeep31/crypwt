@@ -250,6 +250,7 @@ export async function listProjects(
     .select({
       project: schema.projects,
       orgName: schema.organizations.name,
+      personal: schema.organizations.personal,
       member: schema.projectMembers,
       orgRole: schema.orgMembers.role,
       secretCount: sql<number>`(select count(*)::int from ${schema.secrets} where ${schema.secrets.projectId} = ${schema.projects.id})`,
@@ -271,7 +272,7 @@ export async function listProjects(
     .where(and(...conditions))
     .orderBy(schema.organizations.name, schema.projects.name);
 
-  return rows.map(({ project, orgName, member, orgRole, secretCount, memberCount }) => ({
+  return rows.map(({ project, orgName, personal, member, orgRole, secretCount, memberCount }) => ({
     id: project.id,
     orgId: project.orgId,
     orgName,
@@ -287,6 +288,7 @@ export async function listProjects(
     wrappedProjectKey: member?.wrappedProjectKey ?? null,
     secretCount,
     memberCount,
+    personal,
     createdAt: project.createdAt.toISOString(),
   }));
 }

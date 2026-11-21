@@ -14,6 +14,7 @@ import {
   addOrgMember,
   createOrg,
   deleteOrg,
+  ensurePersonalOrg,
   getOrg,
   listOrgMembers,
   listOrgs,
@@ -32,7 +33,12 @@ export function orgRoutes(deps: Deps) {
   const app = new Hono<AppEnv>();
   app.use('*', requireSession(deps));
 
-  app.get('/', async (c) => c.json({ orgs: await listOrgs(db, c.get('auth').user.id) }));
+  app.get('/', async (c) => {
+    const userId = c.get('auth').user.id;
+    // Accounts from before personal vaults get theirs on first listing.
+    await ensurePersonalOrg(db, userId);
+    return c.json({ orgs: await listOrgs(db, userId) });
+  });
 
   app.post('/', async (c) => {
     const { name } = await parseBody(c, createOrgRequest);

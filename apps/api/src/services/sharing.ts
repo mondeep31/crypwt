@@ -51,6 +51,9 @@ export async function shareProject(
 ): Promise<ShareResponse> {
   const { db } = deps;
   const management = await requireProjectManager(db, projectId, actor.user.id);
+  if (management.org.personal) {
+    throw forbidden('a personal vault cannot be shared', 'personal_vault');
+  }
   if (actor.via === 'mcp' && resolvePolicy(management.org.policy).agentShares === 'off') {
     throw forbidden(
       `${management.org.name} does not let agents share projects; share it from the dashboard or CLI instead`,

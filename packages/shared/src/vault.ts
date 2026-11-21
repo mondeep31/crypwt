@@ -34,6 +34,9 @@ import type {
   SecretWithValue,
 } from './types';
 
+/** The project a personal vault starts with. */
+export const PERSONAL_PROJECT_NAME = 'Vault';
+
 export class PendingKeyError extends Error {
   constructor(projectName: string) {
     super(
@@ -145,6 +148,18 @@ export class Vault {
     });
     this.projectKeys.set(`${id}:1`, projectKey);
     return project;
+  }
+
+  /**
+   * Gives the personal vault org its first project. The server creates the org at signup
+   * (or on first listing for older accounts) but cannot make a project key, so a client does.
+   * Returns null when there is no personal org or it already has a project.
+   */
+  async ensurePersonalProject(): Promise<Project | null> {
+    const { orgs } = await this.api.orgs.list();
+    const personal = orgs.find((org) => org.personal && org.role === 'owner');
+    if (!personal || personal.projectCount > 0) return null;
+    return this.createProject(personal.id, PERSONAL_PROJECT_NAME);
   }
 
   decrypt(project: Project, secret: SecretWithValue): DecryptedSecret {

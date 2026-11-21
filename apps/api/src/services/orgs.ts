@@ -59,8 +59,44 @@ export async function listOrgs(db: Db | Tx, userId: string, orgId?: string): Pro
         ? and(eq(schema.orgMembers.userId, userId), eq(schema.orgMembers.orgId, orgId))
         : eq(schema.orgMembers.userId, userId),
     )
-    .orderBy(schema.organizations.name);
+    // The personal vault comes first, then everything else by name.
+    .orderBy(desc(schema.organizations.personal), schema.organizations.name);
   return rows.map(toOrg);
+}
+
+export const PERSONAL_ORG_NAME = 'Personal';
+
+/** Refuses an action that would share, rename or delete a personal vault. */
+export function refusePersonal(org: { personal: boolean }, what = 'shared'): void {
+  if (org.personal) throw forbidden(`a personal vault cannot be ${what}`, 'personal_vault');
+}
+
+/**
+ * Makes sure the user has a personal vault org, for accounts created before it existed.
+ * Idempotent and safe under concurrent calls (the unique index on personal orgs decides).
+ * The project inside it is created by a client, which holds the keys.
+ */
+export async function ensurePersonalOrg(db: Db | Tx, userId: string): Promise<void> {
+  const find = async () => {
+    const [row] = await db
+      .select({ id: schema.organizations.id })
+      .from(schema.organizations)
+      .where(
+        and(eq(schema.organizations.createdBy, userId), eq(schema.organizations.personal, true)),
+      )
+      .limit(1);
+    return row?.id;
+  };
+  let orgId = await find();
+  if (!orgId) {
+    await db
+      .insert(schema.organizations)
+      .values({ name: PERSONAL_ORG_NAME, personal: true, createdBy: userId })
+      .onConflictDoNothing();
+    orgId = await find();
+    if (!orgId) return;
+  }
+  await db.insert(schema.orgMembers).values({ orgId, userId, role: 'owner' }).onConflictDoNothing();
 }
 
 export async function getOrg(db: Db | Tx, userId: string, orgId: string): Promise<Org> {
@@ -85,7 +121,8 @@ export async function createOrg(deps: Deps, actor: Actor, name: string): Promise
 }
 
 export async function renameOrg(deps: Deps, actor: Actor, orgId: string, name: string) {
-  await requireOrgRole(deps.db, orgId, actor.user.id, 'owner');
+  const { org } = await requireOrgRole(deps.db, orgId, actor.user.id, 'owner');
+  refusePersonal(org, 'renamed');
   await deps.db
     .update(schema.organizations)
     .set({ name })
@@ -135,6 +172,7 @@ export async function updateOrgPolicy(
 export async function deleteOrg(deps: Deps, actor: Actor, orgId: string): Promise<void> {
   await deps.db.transaction(async (tx) => {
     const { org } = await requireOrgRole(tx, orgId, actor.user.id, 'owner');
+    refusePersonal(org, 'deleted');
     await lockOrg(tx, orgId);
     const [projects] = await tx
       .select({ n: count() })
@@ -200,6 +238,7 @@ export async function addOrgMember(
 ): Promise<OrgShareResponse> {
   const { db } = deps;
   const { org } = await requireOrgRole(db, orgId, actor.user.id, 'owner');
+  refusePersonal(org);
   if (email === actor.user.email) throw badRequest('you are already in this organization');
   requireEmailAllowed(org, email);
 
@@ -296,7 +335,8 @@ export async function setOrgMemberRole(
   role: OrgRole,
 ): Promise<void> {
   await deps.db.transaction(async (tx) => {
-    await requireOrgRole(tx, orgId, actor.user.id, 'owner');
+    const { org } = await requireOrgRole(tx, orgId, actor.user.id, 'owner');
+    refusePersonal(org);
     await lockOrg(tx, orgId);
     const target = await findOrgMember(tx, orgId, userId);
     if (target.role === role) return;

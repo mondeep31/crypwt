@@ -24,6 +24,11 @@ async function failure(promise: Promise<unknown>): Promise<ApiError> {
 
 const id = (user: TestUser) => user.vault.account.id;
 
+/** Orgs other than the personal vault every account has. */
+async function sharedOrgs(user: TestUser) {
+  return (await user.api.orgs.list()).orgs.filter((o) => !o.personal);
+}
+
 describe('organizations', () => {
   let alice: TestUser;
   let bob: TestUser;
@@ -38,10 +43,10 @@ describe('organizations', () => {
   });
 
   it('makes the creator owner and hides the org from everyone else', async () => {
-    expect((await alice.api.orgs.list()).orgs).toMatchObject([
+    expect(await sharedOrgs(alice)).toMatchObject([
       { id: orgId, name: 'Acme', role: 'owner', projectCount: 0, memberCount: 1 },
     ]);
-    expect((await bob.api.orgs.list()).orgs).toEqual([]);
+    expect(await sharedOrgs(bob)).toEqual([]);
     for (const attempt of [
       bob.api.orgs.get(orgId),
       bob.api.orgs.members(orgId),
@@ -94,7 +99,7 @@ describe('organizations', () => {
     }
 
     // Sharing added Carol to the org; Alice's client hands over the key.
-    const carolOrgs = (await carol.api.orgs.list()).orgs;
+    const carolOrgs = await sharedOrgs(carol);
     expect(carolOrgs).toMatchObject([{ id: orgId, role: 'member' }]);
     await alice.vault.maintain();
     const carolProject = await carol.api.projects.get(project.id);
@@ -145,7 +150,7 @@ describe('organizations', () => {
 
     // With two org owners, either may leave.
     await bob.api.orgs.removeMember(orgId, id(bob));
-    expect((await bob.api.orgs.list()).orgs).toEqual([]);
+    expect(await sharedOrgs(bob)).toEqual([]);
   });
 
   it('reports how many owners an org has', async () => {
@@ -160,7 +165,7 @@ describe('organizations', () => {
     expect(await failure(alice.api.orgs.remove(orgId))).toMatchObject({ code: 'org_not_empty' });
     await alice.api.projects.remove(project.id);
     await alice.api.orgs.remove(orgId);
-    expect((await alice.api.orgs.list()).orgs).toEqual([]);
+    expect(await sharedOrgs(alice)).toEqual([]);
   });
 
   it('turns an org invite into membership at registration', async () => {
@@ -176,7 +181,7 @@ describe('organizations', () => {
       'dave@example.com',
       new URL(result.inviteUrl!).searchParams.get('invite')!,
     );
-    expect((await dave.api.orgs.list()).orgs).toMatchObject([{ id: orgId, role: 'owner' }]);
+    expect(await sharedOrgs(dave)).toMatchObject([{ id: orgId, role: 'owner' }]);
   });
 
   it('records org and project events in the org audit log', async () => {
