@@ -10,6 +10,7 @@ import {
   sshKeySummary,
   isEnvKey,
   parseDotenv,
+  MAX_ATTACHMENT_BYTES,
   SECRET_TYPES,
   secretType,
   type DecryptedSecret,
@@ -20,7 +21,8 @@ import {
 import type { Command } from 'commander';
 import { spawn } from 'node:child_process';
 import { randomInt } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
+import { basename } from 'node:path';
 import {
   ask,
   askHidden,
@@ -55,8 +57,24 @@ export function generatePassword(length = 32): string {
   return Array.from({ length }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
 }
 
-function writePrivate(path: string, content: string): void {
-  writeFileSync(path, content, { mode: 0o600 });
+function writePrivate(path: string, content: string | Uint8Array, overwrite = true): void {
+  writeFileSync(path, content, { mode: 0o600, flag: overwrite ? 'w' : 'wx' });
+}
+
+function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
+}
+
+async function findAttachment(vault: Vault, project: Project, secretId: string, name: string) {
+  const files = await vault.listAttachments(project, secretId);
+  const matches = files.filter((f) => f.name === name);
+  if (matches.length === 0) throw new CliError(`no attachment named "${name}"`);
+  if (matches.length > 1) {
+    throw new CliError(`several attachments are named "${name}"; detach and re-attach to rename`);
+  }
+  return matches[0]!;
 }
 
 /** Writes a value for capture: no trailing newline is added when piped. */
@@ -297,6 +315,93 @@ export function registerSecretCommands(program: Command): void {
         `Works once, until ${new Date(expiresAt).toLocaleString()}. Send it privately. ` +
           'The key is after the #; the server never sees it.',
       );
+    });
+
+  // --- attachments --------------------------------------------------------------
+
+  secret
+    .command('attach <label> <file>')
+    .description('encrypt a file (up to 5 MiB) and attach it to a secret')
+    .option('-n, --name <name>', 'name to store it under (default: the file name)')
+    .action(async (label: string, file: string, opts: { name?: string }) => {
+      let size: number;
+      try {
+        size = statSync(file).size;
+      } catch {
+        throw new CliError(`cannot read ${file}`);
+      }
+      if (size > MAX_ATTACHMENT_BYTES) {
+        throw new CliError(`files can be at most ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MiB`);
+      }
+      const vault = await openVault();
+      const project = await findProject(vault.api, projectOf());
+      const meta = await findSecret(vault.api, project, label);
+      const name = opts.name ?? basename(file);
+      const added = await vault.addAttachment(project, meta.id, {
+        name,
+        type: '',
+        bytes: new Uint8Array(readFileSync(file)),
+      });
+      info(`Attached "${added.name}" (${formatSize(added.size)}) to "${label}".`);
+    });
+
+  secret
+    .command('files <label>')
+    .description('list the files attached to a secret')
+    .action(async (label: string) => {
+      const vault = await openVault();
+      const project = await findProject(vault.api, projectOf());
+      const meta = await findSecret(vault.api, project, label);
+      const files = await vault.listAttachments(project, meta.id);
+      if (files.length === 0) {
+        info(`No files attached to "${label}".`);
+        return;
+      }
+      out(
+        table(
+          files.map((f) => [f.name, formatSize(f.size), f.createdAt.slice(0, 10)]),
+          ['NAME', 'SIZE', 'ADDED'],
+        ),
+      );
+    });
+
+  secret
+    .command('file <label> <name>')
+    .description('decrypt an attached file and save it')
+    .option('-o, --output <path>', 'where to write it (default: ./<name>)')
+    .option('-f, --force', 'overwrite an existing file')
+    .action(async (label: string, name: string, opts: { output?: string; force?: boolean }) => {
+      const vault = await openVault();
+      const project = await findProject(vault.api, projectOf());
+      const meta = await findSecret(vault.api, project, label);
+      const attachment = await findAttachment(vault, project, meta.id, name);
+      const file = await vault.readAttachment(project, meta.id, attachment.id);
+      // A stored name is never trusted as a path: only its last component is used.
+      const path = opts.output ?? (basename(file.name) || 'attachment');
+      try {
+        writePrivate(path, file.bytes, opts.force === true);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+          throw new CliError(`${path} already exists; pass --force to overwrite`);
+        }
+        throw error;
+      }
+      info(`Wrote ${path} (${formatSize(file.bytes.length)}).`);
+    });
+
+  secret
+    .command('detach <label> <name>')
+    .description('delete an attached file')
+    .option('-y, --yes', 'do not ask')
+    .action(async (label: string, name: string, opts: { yes?: boolean }) => {
+      const vault = await openVault();
+      const project = await findProject(vault.api, projectOf());
+      const meta = await findSecret(vault.api, project, label);
+      const attachment = await findAttachment(vault, project, meta.id, name);
+      if (!opts.yes && !(await confirm(`Delete "${name}" from "${label}"?`)))
+        throw new CliError('not deleted');
+      await vault.removeAttachment(project, meta.id, attachment.id);
+      info(`Deleted "${name}" from "${label}".`);
     });
 
   secret
