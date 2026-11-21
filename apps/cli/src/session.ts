@@ -80,6 +80,16 @@ async function runMaintenance(vault: Vault): Promise<void> {
   }
 }
 
+/** Gives the personal vault its first project; the server cannot make the key itself. */
+async function ensurePersonalVault(vault: Vault): Promise<void> {
+  try {
+    const created = await vault.ensurePersonalProject();
+    if (created) info(`created your personal vault "${created.orgName} / ${created.name}"`);
+  } catch {
+    // Not worth failing the command over; it is tried again next time.
+  }
+}
+
 async function open(needKey: boolean): Promise<{ api: ApiClient; url: string; vault?: Vault }> {
   const url = apiUrl();
   const store = await credentials(url);
@@ -99,6 +109,7 @@ async function open(needKey: boolean): Promise<{ api: ApiClient; url: string; va
     store.set('account-key', toBase64Url(vault.exportAccountKey()));
   }
   await runMaintenance(vault);
+  await ensurePersonalVault(vault);
   return { api, url, vault };
 }
 
@@ -129,6 +140,9 @@ export async function findOrg(api: ApiClient, reference?: string): Promise<Org> 
       return org;
     }
     if (orgs.length === 1) return orgs[0]!;
+    // Everyone has a personal vault; with one other org, that one is meant.
+    const shared = orgs.filter((o) => !o.personal);
+    if (shared.length === 1) return shared[0]!;
     throw new CliError(
       orgs.length === 0
         ? 'you are not in any organization yet, run: crypwt org create <name>'

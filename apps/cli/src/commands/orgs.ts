@@ -98,7 +98,7 @@ export function registerOrgCommands(program: Command): void {
         table(
           orgs.map((o) => [
             o.id === current ? '*' : '',
-            o.name,
+            o.personal ? `${o.name} (personal)` : o.name,
             o.role,
             String(o.projectCount),
             String(o.memberCount),
