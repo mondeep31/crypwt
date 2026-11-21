@@ -12,6 +12,8 @@
   },
   "dependencies": {
     "@crypwt/crypto": "*",
+    "@zxcvbn-ts/core": "^4.3.0",
+    "@zxcvbn-ts/language-common": "^4.2.0",
     "zod": "^4.6.7"
   }
 }
