@@ -3,6 +3,7 @@
 A reference for everything crypwt does: the organization and project model, the dashboard, the CLI and the MCP endpoint for agents. For install and operations see the [README](../README.md).
 
 - [Concepts](#concepts)
+- [Personal vault](#personal-vault)
 - [Roles and permissions](#roles-and-permissions)
 - [Dashboard](#dashboard)
 - [Secret types](#secret-types)
@@ -34,6 +35,17 @@ instance
 - **Secret**: a labelled, typed set of fields. Saving a change creates a new version, and old versions are kept.
 
 The server stores organization and project names, secret labels and types, membership and the audit log. It never sees a secret value or any key that decrypts one.
+
+## Personal vault
+
+Every account has a **personal vault**: an organization named _Personal_ that only you are in, with a project named _Vault_. Use it for secrets that are yours alone.
+
+- The organization is created with your account. Accounts from before this feature get one the first time they list their organizations.
+- Its project is created by your dashboard or CLI the first time you unlock, since only a client can make a project key. You can add more projects to it.
+- It is listed first in the organization switcher, marked _Personal_, and as `(personal)` in `crypwt org list`.
+- It cannot be shared: adding members, inviting, changing roles and sharing its projects are refused (`personal_vault`), including through MCP. It cannot be renamed or deleted either.
+- [One-time share links](#one-time-share-links) still work for its secrets.
+- It is deleted with your account, like any organization only you belong to.
 
 ## Roles and permissions
 
