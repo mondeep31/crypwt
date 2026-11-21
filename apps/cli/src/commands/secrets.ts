@@ -14,6 +14,7 @@ import {
   MAX_ATTACHMENT_BYTES,
   SECRET_TYPES,
   secretType,
+  TEMPLATE_PREFIX,
   type DecryptedSecret,
   type Project,
   type SecretMeta,
@@ -214,7 +215,10 @@ export function registerSecretCommands(program: Command): void {
   secret
     .command('set <label>')
     .description('create a secret, or add a new version of an existing one')
-    .option('-t, --type <type>', 'secret type, see: crypwt secret types')
+    .option(
+      '-t, --type <type>',
+      'secret type, see: crypwt secret types (or tpl:<id>, see: crypwt org templates)',
+    )
     .option(
       '-f, --field <key=value>',
       'set a field (visible in shell history, prefer the prompt)',
@@ -234,7 +238,14 @@ export function registerSecretCommands(program: Command): void {
       if (existing && existing.type !== type) {
         throw new CliError(`"${label}" already exists with type ${existing.type}`);
       }
-      const definition = secretType(type);
+      // Org templates are fetched only for template types; built-in types need no request.
+      const templates = type.startsWith(TEMPLATE_PREFIX)
+        ? (await vault.api.orgs.templates(project.orgId)).templates
+        : undefined;
+      const definition = secretType(type, templates);
+      if (!existing && type.startsWith(TEMPLATE_PREFIX) && definition.freeform) {
+        throw new CliError(`no template "${type}" in this org, see: crypwt org templates`);
+      }
 
       const fields: Record<string, string> = {};
       for (const pair of opts.field ?? []) {
@@ -281,8 +292,8 @@ export function registerSecretCommands(program: Command): void {
         notes: opts.note ?? previous?.payload.notes,
         tags: opts.tag ?? previous?.payload.tags,
       };
-      if (existing) await vault.updateSecret(project, existing, { payload });
-      else await vault.createSecret(project, { label, type, payload });
+      if (existing) await vault.updateSecret(project, existing, { payload }, { templates });
+      else await vault.createSecret(project, { label, type, payload }, { templates });
       info(`${existing ? 'Updated' : 'Created'} "${label}" in "${project.name}".`);
     });
 

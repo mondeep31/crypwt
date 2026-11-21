@@ -2,17 +2,43 @@ import {
   AGENT_SHARE_MODES,
   domainSchema,
   ORG_ROLES,
+  orgTemplatesRequest,
+  TEMPLATE_PREFIX,
   type AgentShareMode,
   type OrgPolicy,
   type OrgPolicyPatch,
   type OrgRole,
+  type OrgTemplate,
 } from '@crypwt/shared';
 import type { Command } from 'commander';
+import { readFileSync } from 'node:fs';
 import { CliError, confirm, info, out, table } from '../prompt';
 import { findOrg, openApi, openVault } from '../session';
 import { readConfig, writeConfig } from '../store';
 
 const orgOf = (command: Command) => command.parent?.opts<{ org?: string }>().org;
+/** `crypwt org -o <name> template ...`: the org option sits two levels up. */
+const orgOfNested = (command: Command) => command.parent?.parent?.opts<{ org?: string }>().org;
+
+function describeFields(template: OrgTemplate): string {
+  return template.fields.map((f) => (f.required ? `${f.key}*` : f.key)).join(', ');
+}
+
+/** Reads `{ "templates": [...] }` (or a bare array) and checks it like the server does. */
+function readTemplatesFile(path: string): OrgTemplate[] {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(path, 'utf8'));
+  } catch (error) {
+    throw new CliError(`cannot read ${path}: ${(error as Error).message}`);
+  }
+  const parsed = orgTemplatesRequest.safeParse(Array.isArray(raw) ? { templates: raw } : raw);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    throw new CliError(`${path}: ${issue?.path.join('.') || 'templates'}: ${issue?.message}`);
+  }
+  return parsed.data.templates;
+}
 
 function parseOrgRole(role: string): OrgRole {
   if (!(ORG_ROLES as readonly string[]).includes(role)) {
@@ -188,6 +214,51 @@ export function registerOrgCommands(program: Command): void {
       const updated = await api.orgs.update(found.id, { policy: patch });
       info(`Updated the policy of "${found.name}".`);
       printPolicy(updated.policy);
+    });
+
+  org
+    .command('templates')
+    .description('secret templates of the organization')
+    .action(async (_opts: unknown, command: Command) => {
+      const { api } = await openApi();
+      const found = await findOrg(api, orgOf(command));
+      const { templates } = await api.orgs.templates(found.id);
+      if (templates.length === 0) {
+        info(`"${found.name}" has no templates. Owners add them with: crypwt org template set`);
+        return;
+      }
+      out(
+        table(
+          templates.map((t) => [`${TEMPLATE_PREFIX}${t.id}`, t.name, describeFields(t)]),
+          ['TYPE', 'NAME', 'FIELDS (* required)'],
+        ),
+      );
+    });
+
+  const template = org.command('template').description('one secret template');
+
+  template
+    .command('show <id>')
+    .description('print a template as JSON')
+    .action(async (id: string, _opts: unknown, command: Command) => {
+      const { api } = await openApi();
+      const found = await findOrg(api, orgOfNested(command));
+      const { templates } = await api.orgs.templates(found.id);
+      const wanted = id.startsWith(TEMPLATE_PREFIX) ? id.slice(TEMPLATE_PREFIX.length) : id;
+      const match = templates.find((t) => t.id === wanted);
+      if (!match) throw new CliError(`"${found.name}" has no template "${wanted}"`);
+      out(JSON.stringify(match, null, 2));
+    });
+
+  template
+    .command('set <file>')
+    .description('replace all templates from a JSON file {"templates": [...]} (owners only)')
+    .action(async (file: string, _opts: unknown, command: Command) => {
+      const templates = readTemplatesFile(file);
+      const { api } = await openApi();
+      const found = await findOrg(api, orgOfNested(command));
+      await api.orgs.setTemplates(found.id, templates);
+      info(`Saved ${templates.length} template(s) to "${found.name}".`);
     });
 
   org
