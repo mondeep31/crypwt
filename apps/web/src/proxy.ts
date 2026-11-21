@@ -23,7 +23,8 @@ export function proxy(request: NextRequest) {
     `style-src 'self' 'unsafe-inline'`,
     `img-src 'self' data:`,
     `font-src 'self'`,
-    `connect-src 'self'`,
+    // Password health may query Have I Been Pwned with a 5-character hash prefix, if the org allows.
+    `connect-src 'self' https://api.pwnedpasswords.com`,
     `object-src 'none'`,
     `base-uri 'none'`,
     `form-action 'self'`,

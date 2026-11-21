@@ -17,6 +17,7 @@ import {
   LogOutIcon,
   PlusIcon,
   SettingsIcon,
+  ShieldCheckIcon,
   ShieldIcon,
   UserIcon,
   UsersIcon,
@@ -298,6 +299,9 @@ export function Sidebar({ onNavigate }: { onNavigate: () => void }) {
             Instance admin
           </NavItem>
         )}
+        <NavItem href="/health" icon={<ShieldCheckIcon />} onNavigate={onNavigate}>
+          Password health
+        </NavItem>
         <NavItem href="/settings" icon={<UserIcon />} onNavigate={onNavigate}>
           <span className="block truncate">{email}</span>
         </NavItem>

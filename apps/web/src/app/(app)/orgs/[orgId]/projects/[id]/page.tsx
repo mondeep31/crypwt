@@ -4,6 +4,7 @@ import { canManageProject, type Project } from '@crypwt/shared';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
+import { HealthPanel } from '@/components/health-panel';
 import { ActivityIcon, EyeOffIcon } from '@/components/icons';
 import { MembersTab } from '@/components/members-tab';
 import { ProjectSettings } from '@/components/project-settings';
@@ -128,6 +129,9 @@ export default function ProjectPage() {
       <Tabs tabs={tabs} value={current} onChange={setTab} />
 
       <ErrorText>{error}</ErrorText>
+      {current === 'secrets' && project.wrappedProjectKey && project.secretCount > 0 && (
+        <HealthPanel key={`health-${project.keyVersion}`} project={project} />
+      )}
       {current === 'secrets' && <SecretsTab key={project.keyVersion} project={project} />}
       {current === 'members' && <MembersTab project={project} onChanged={changed} />}
       {current === 'settings' && <ProjectSettings project={project} onChanged={setProject} />}
