@@ -1,7 +1,6 @@
 import {
   createProjectRequest,
   fulfilKeyRequest,
-  instanceInviteRequest,
   rotateProjectRequest,
   shareRequest,
   updateMemberRequest,
@@ -36,7 +35,6 @@ import {
   requireProjectManager,
 } from '../services/access';
 import {
-  inviteToInstance,
   listKeyRequests,
   listMembers,
   removeMember,
@@ -362,13 +360,6 @@ export function projectRoutes(deps: Deps) {
       return c.json(await getProject(db, auth.user.id, projectId));
     },
   );
-
-  // --- instance ------------------------------------------------------------
-
-  app.post('/admin/invites', async (c) => {
-    const body = await parseBody(c, instanceInviteRequest);
-    return c.json(await inviteToInstance(deps, c.get('auth'), body.email), 201);
-  });
 
   return app;
 }

@@ -63,6 +63,10 @@ export async function revokeSessions(
     );
 }
 
+/** Disabled accounts are refused only after their credentials check out, so nothing leaks. */
+export const accountDisabled = () =>
+  forbidden('this account is disabled; ask an administrator', 'account_disabled');
+
 function bearer(c: Context): string | undefined {
   const header = c.req.header('authorization');
   return header?.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : undefined;
@@ -103,6 +107,7 @@ export function requireSession(deps: Deps): MiddlewareHandler<AppEnv> {
       )
       .limit(1);
     if (!row) throw unauthorized('session expired, log in again', 'session_expired');
+    if (row.user.disabledAt) throw accountDisabled();
 
     if (now.getTime() - row.session.lastUsedAt.getTime() > MINUTE) {
       await deps.db

@@ -8,7 +8,7 @@ import type { Actor, AppEnv, Deps, UserRow } from '../context';
 import { schema } from '../db';
 import { forbidden, HttpError, notFound, unauthorized } from '../lib/http';
 import { hashToken, isTokenOfKind } from '../lib/secrets';
-import { bearerToken } from '../lib/sessions';
+import { accountDisabled, bearerToken } from '../lib/sessions';
 import { listSecretMeta } from '../routes/secrets';
 import { listProjects } from '../services/access';
 import { listOrgs } from '../services/orgs';
@@ -321,6 +321,7 @@ export function mcpRoutes(deps: Deps) {
       c.header('www-authenticate', 'Bearer realm="crypwt", error="invalid_token"');
       throw unauthorized('API token is invalid or expired', 'invalid_token');
     }
+    if (row.user.disabledAt) throw accountDisabled();
     await db
       .update(schema.apiTokens)
       .set({ lastUsedAt: now })

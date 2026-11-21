@@ -29,6 +29,7 @@ import {
   verifyDummy,
 } from '../lib/secrets';
 import {
+  accountDisabled,
   bearerToken,
   clearSessionCookie,
   cookieName,
@@ -244,6 +245,8 @@ export function authRoutes(deps: Deps) {
       }
     }
 
+    if (user.disabledAt) throw accountDisabled();
+
     if (user.failedLogins > 0 || user.lockedUntil) {
       await db
         .update(schema.users)
@@ -269,6 +272,7 @@ export function authRoutes(deps: Deps) {
   app.post('/passkey/login', async (c) => {
     const body = await parseBody(c, passkeyLoginRequest);
     const { passkey, user } = await verifyPasskeyUse(deps, body.challengeId, body.credential, null);
+    if (user.disabledAt) throw accountDisabled();
     const token = await createSession(db, user.id, 'web', {
       ip: c.get('ip'),
       userAgent: c.req.header('user-agent') ?? null,
@@ -314,6 +318,7 @@ export function authRoutes(deps: Deps) {
       : await verifyDummy(body.recoveryAuthKey);
     if (!user || !ok)
       throw unauthorized('email or recovery key is incorrect', 'invalid_credentials');
+    if (user.disabledAt) throw accountDisabled();
 
     const recoveryToken = await createSession(db, user.id, 'recovery', {
       ip: c.get('ip'),

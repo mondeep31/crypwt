@@ -4,6 +4,7 @@ import {
   changePasswordRequest,
   passkeyAssertionRequest,
   createTokenRequest,
+  deleteAccountRequest,
   rotateRecoveryKeyRequest,
   totpDisableRequest,
   totpEnableRequest,
@@ -30,7 +31,8 @@ import {
   sealServerSide,
   verifyCredential,
 } from '../lib/secrets';
-import { requireSession, revokeSessions } from '../lib/sessions';
+import { clearSessionCookie, requireSession, revokeSessions } from '../lib/sessions';
+import { deleteUser } from '../services/admin';
 import { verifySecondFactor } from '../lib/totp';
 import {
   addPasskey,
@@ -86,6 +88,15 @@ export function accountRoutes(deps: Deps) {
       target: `confirmAgentShares=${body.confirmAgentShares}`,
     });
     return c.json(toAccount(updated as UserRow));
+  });
+
+  app.post('/delete', async (c) => {
+    const auth = c.get('auth');
+    const body = await parseBody(c, deleteAccountRequest);
+    await reauthenticate(auth.user, body.authKey, auth.ip);
+    await deleteUser(deps, auth, auth.user.id);
+    clearSessionCookie(c, config);
+    return c.body(null, 204);
   });
 
   app.post('/password', async (c) => {

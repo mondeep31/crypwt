@@ -6,6 +6,7 @@ import type { AppEnv, Deps } from './context';
 import { HttpError } from './lib/http';
 import { mcpRoutes } from './mcp/server';
 import { accountRoutes } from './routes/account';
+import { adminRoutes } from './routes/admin';
 import { authRoutes } from './routes/auth';
 import { orgRoutes } from './routes/orgs';
 import { projectRoutes } from './routes/projects';
@@ -68,6 +69,7 @@ export function createApp(deps: Deps) {
   app.route('/v1/auth', authRoutes(deps));
   app.route('/v1/account', accountRoutes(deps));
   app.route('/v1/orgs', orgRoutes(deps));
+  app.route('/v1/admin', adminRoutes(deps));
   app.route('/v1/projects/:projectId/secrets', secretRoutes(deps));
   // Before the project routes: their session check covers all of /v1, and opening a link is public.
   app.route('/v1', shareRoutes(deps));
