@@ -1,6 +1,7 @@
 import { Command } from 'commander';
 import { registerAccountCommands } from './commands/account';
 import { registerAdminCommands } from './commands/admin';
+import { registerHealthCommands } from './commands/health';
 import { registerNotificationCommands } from './commands/notifications';
 import { registerOrgCommands } from './commands/orgs';
 import { registerProjectCommands } from './commands/projects';
@@ -24,6 +25,7 @@ registerAccountCommands(program);
 registerOrgCommands(program);
 registerProjectCommands(program);
 registerSecretCommands(program);
+registerHealthCommands(program);
 registerNotificationCommands(program);
 registerAdminCommands(program);
 
