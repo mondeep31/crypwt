@@ -193,6 +193,12 @@ export const PaperclipIcon = (p: P) => (
   </Icon>
 );
 
+export const StarIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z" />
+  </Icon>
+);
+
 export function SecretTypeIcon({ type, ...props }: P & { type: string }) {
   const Component = TYPE_ICONS[type] ?? BoxIcon;
   return <Component {...props} />;

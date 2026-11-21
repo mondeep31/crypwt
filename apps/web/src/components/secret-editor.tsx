@@ -4,6 +4,7 @@ import { inspectPrivateKey, inspectPublicKey, parseTotp } from '@crypwt/crypto';
 import {
   formatDotenv,
   normalizePayload,
+  normalizeTags,
   parseDotenv,
   SECRET_TYPES,
   secretType,
@@ -13,6 +14,7 @@ import {
 } from '@crypwt/shared';
 import { useMemo, useState, type FormEvent } from 'react';
 import { errorMessage, useUnlocked } from '@/lib/vault-context';
+import { TagInput } from './tag-input';
 import { Button, ErrorText, Field, Input, Panel, Select, Textarea } from './ui';
 
 /** Checks a pasted SSH key as it is typed, so problems show before saving. */
@@ -73,13 +75,15 @@ interface Row {
   value: string;
 }
 
-/** Same fields and notes, ignoring key order: saving it again would add an empty version. */
+/** Same fields, notes, tags and rotation, ignoring key order: saving it again would add an empty version. */
 function samePayload(type: string, a: SecretPayload, b: SecretPayload): boolean {
   const canonical = (payload: SecretPayload) => {
-    const { fields, notes } = normalizePayload(type, payload);
+    const { fields, notes, tags, rotateAfterDays } = normalizePayload(type, payload);
     return JSON.stringify([
       Object.entries(fields).sort(([x], [y]) => x.localeCompare(y)),
       notes ?? '',
+      tags ?? [],
+      rotateAfterDays ?? null,
     ]);
   };
   return canonical(a) === canonical(b);
@@ -101,11 +105,14 @@ function randomPassword(length = 28): string {
 export function SecretEditor({
   project,
   existing,
+  knownTags,
   onDone,
   onCancel,
 }: {
   project: Project;
   existing?: DecryptedSecret;
+  /** Tags already used in the project, offered as suggestions. */
+  knownTags?: string[];
   onDone: () => void;
   onCancel: () => void;
 }) {
@@ -121,13 +128,32 @@ export function SecretEditor({
       ? Object.entries(existing.payload.fields).map(([key, value]) => ({ key, value }))
       : [{ key: '', value: '' }],
   );
+  const [tags, setTags] = useState<string[]>(existing?.payload.tags ?? []);
+  const [tagDraft, setTagDraft] = useState('');
+  const [rotateDays, setRotateDays] = useState(
+    existing?.payload.rotateAfterDays ? String(existing.payload.rotateAfterDays) : '',
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   const type = secretType(typeId);
 
+  /** Everything besides the fields. Notes are kept as they are; the editor does not change them. */
+  function extras(): Omit<SecretPayload, 'fields'> {
+    const days = rotateDays.trim() ? Number(rotateDays) : undefined;
+    if (days !== undefined && (!Number.isInteger(days) || days < 1 || days > 3650)) {
+      throw new Error('Rotate every: enter a whole number of days from 1 to 3650.');
+    }
+    return {
+      notes: existing?.payload.notes,
+      // A tag typed but not confirmed with Enter is still meant to be saved.
+      tags: normalizeTags([...tags, tagDraft]),
+      rotateAfterDays: days,
+    };
+  }
+
   function buildPayload(): SecretPayload {
-    if (typeId === 'env') return { fields: parseDotenv(envText), notes: existing?.payload.notes };
+    if (typeId === 'env') return { fields: parseDotenv(envText), ...extras() };
     if (type.freeform) {
       const filled = rows.filter((row) => row.key.trim());
       const names = filled.map((row) => row.key.trim());
@@ -136,14 +162,14 @@ export function SecretEditor({
       if (duplicate) throw new Error(`The field "${duplicate}" appears twice.`);
       return {
         fields: Object.fromEntries(filled.map((row) => [row.key.trim(), row.value])),
-        notes: existing?.payload.notes,
+        ...extras(),
       };
     }
     const known = Object.fromEntries(
       type.fields.filter((f) => fields[f.key]).map((f) => [f.key, fields[f.key]!]),
     );
     if (typeId === 'totp' && known.seed) parseTotp(known.seed);
-    return { fields: known, notes: existing?.payload.notes };
+    return { fields: known, ...extras() };
   }
 
   async function submit(event: FormEvent) {
@@ -302,6 +328,33 @@ export function SecretEditor({
               )}
             </Field>
           ))}
+
+        <div className="grid gap-4 sm:grid-cols-[1fr_160px]">
+          <div>
+            <span className="mb-1.5 flex items-baseline justify-between text-[12px] font-medium text-muted">
+              Tags
+              <span className="font-normal text-faint">encrypted, optional</span>
+            </span>
+            <TagInput
+              tags={tags}
+              onChange={setTags}
+              draft={tagDraft}
+              onDraftChange={setTagDraft}
+              suggestions={knownTags}
+            />
+          </div>
+          <Field label="Rotate every" hint="days">
+            <Input
+              type="number"
+              min={1}
+              max={3650}
+              step={1}
+              placeholder="never"
+              value={rotateDays}
+              onChange={(e) => setRotateDays(e.target.value)}
+            />
+          </Field>
+        </div>
 
         <ErrorText>{error}</ErrorText>
         <div className="flex justify-end gap-2">

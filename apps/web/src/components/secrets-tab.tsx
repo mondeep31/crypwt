@@ -2,7 +2,9 @@
 
 import { parseTotp, totp, totpSecondsRemaining } from '@crypwt/crypto';
 import {
+  allTags,
   formatDotenv,
+  hasTag,
   isSensitive,
   roleAtLeast,
   secretType,
@@ -24,9 +26,11 @@ import {
   PlusIcon,
   SearchIcon,
   SecretTypeIcon,
+  StarIcon,
 } from './icons';
 import { SecretEditor } from './secret-editor';
 import { ShareLinkDialog } from './share-dialog';
+import { TagChip } from './tag-input';
 import {
   Badge,
   Button,
@@ -39,6 +43,7 @@ import {
   Muted,
   Panel,
   SecretValue,
+  Select,
   timeAgo,
 } from './ui';
 
@@ -147,11 +152,13 @@ function SecretDetail({
   project,
   meta,
   canWrite,
+  knownTags,
   onChanged,
 }: {
   project: Project;
   meta: SecretMeta;
   canWrite: boolean;
+  knownTags: string[];
   onChanged: () => void;
 }) {
   const { vault } = useUnlocked();
@@ -207,6 +214,7 @@ function SecretDetail({
         <SecretEditor
           project={project}
           existing={secret}
+          knownTags={knownTags}
           onCancel={() => setEditing(false)}
           onDone={() => {
             setEditing(false);
@@ -239,6 +247,9 @@ function SecretDetail({
       {secret.payload.notes && (
         <p className="whitespace-pre-wrap text-[13px] text-muted">{secret.payload.notes}</p>
       )}
+      {secret.payload.rotateAfterDays && (
+        <p className="text-[12px] text-faint">Rotate every {secret.payload.rotateAfterDays} days</p>
+      )}
       <Attachments project={project} secretId={meta.id} canWrite={canWrite} onChanged={onChanged} />
       <div className="flex items-center justify-between border-t border-line pt-3">
         <span className="text-[12px] text-faint">
@@ -270,13 +281,31 @@ function SecretDetail({
   );
 }
 
+/** Keeps the tag filter in the address bar, so a filtered list can be bookmarked or shared. */
+function useTagParam(): [string, (tag: string) => void] {
+  const [tag, setTag] = useState('');
+  useEffect(() => {
+    setTag(new URLSearchParams(window.location.search).get('tag') ?? '');
+  }, []);
+  const update = useCallback((next: string) => {
+    setTag(next);
+    const url = new URL(window.location.href);
+    if (next) url.searchParams.set('tag', next);
+    else url.searchParams.delete('tag');
+    window.history.replaceState(window.history.state, '', url);
+  }, []);
+  return [tag, update];
+}
+
 export function SecretsTab({ project }: { project: Project }) {
   const { vault } = useUnlocked();
   const [secrets, setSecrets] = useState<SecretMeta[]>();
-  const [sshKeys, setSshKeys] = useState<Record<string, SshKeySummary | null>>({});
+  const [decrypted, setDecrypted] = useState<Record<string, DecryptedSecret>>({});
   const [open, setOpen] = useState<string>();
   const [adding, setAdding] = useState(false);
   const [query, setQuery] = useState('');
+  const [tag, setTag] = useTagParam();
+  const [starredOnly, setStarredOnly] = useState(false);
   const [error, setError] = useState('');
 
   const active = project.status === 'active';
@@ -290,52 +319,113 @@ export function SecretsTab({ project }: { project: Project }) {
   }, [project.id]);
   useEffect(load, [load]);
 
-  // SSH key fingerprints need the decrypted key, so they are worked out here in the browser.
-  const sshVersions = secrets
-    ?.filter((s) => s.type === 'ssh_key')
-    .map((s) => `${s.id}:${s.version}`)
-    .join(',');
+  // One decrypt pass for everything the list shows from inside the payload: tags, and SSH
+  // key fingerprints. It reruns only when a secret is added, removed or given a new version.
+  const versions = secrets?.map((s) => `${s.id}:${s.version}`).join(',');
   useEffect(() => {
-    if (!active || !sshVersions) return;
+    if (!active || !versions) return;
     let cancelled = false;
-    vault.readAll(project, 'ssh_key').then(
-      (decrypted) => {
-        if (cancelled) return;
-        setSshKeys(
-          Object.fromEntries(decrypted.map((s) => [s.id, sshKeySummary(s.payload.fields)])),
-        );
-      },
+    vault.readAll(project).then(
+      (all) => !cancelled && setDecrypted(Object.fromEntries(all.map((s) => [s.id, s]))),
+      // Labels still show if the key is not here yet; only the extras are missing.
       () => undefined,
     );
     return () => {
       cancelled = true;
     };
-  }, [vault, project, active, sshVersions]);
+  }, [vault, project, active, versions]);
+
+  const sshKeys = useMemo(() => {
+    const out: Record<string, SshKeySummary | null> = {};
+    for (const s of Object.values(decrypted)) {
+      if (s.type === 'ssh_key') out[s.id] = sshKeySummary(s.payload.fields);
+    }
+    return out;
+  }, [decrypted]);
+  const knownTags = useMemo(() => allTags(Object.values(decrypted)), [decrypted]);
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    if (!needle) return secrets;
-    return secrets?.filter(
-      (s) =>
+    const matches = secrets?.filter((s) => {
+      const payload = decrypted[s.id]?.payload;
+      if (starredOnly && !s.favorite) return false;
+      if (tag && !(payload && hasTag(payload, tag))) return false;
+      if (!needle) return true;
+      return (
         s.label.toLowerCase().includes(needle) ||
-        secretType(s.type).name.toLowerCase().includes(needle),
-    );
-  }, [secrets, query]);
+        secretType(s.type).name.toLowerCase().includes(needle) ||
+        (payload?.tags ?? []).some((t) => t.toLowerCase().includes(needle))
+      );
+    });
+    // Starred secrets first; the server already sorts by label within each group.
+    return matches && [...matches].sort((a, b) => Number(!!b.favorite) - Number(!!a.favorite));
+  }, [secrets, decrypted, query, tag, starredOnly]);
+
+  async function toggleFavorite(meta: SecretMeta) {
+    const favorite = !meta.favorite;
+    const flip = (value: boolean) =>
+      setSecrets((list) => list?.map((s) => (s.id === meta.id ? { ...s, favorite: value } : s)));
+    flip(favorite);
+    try {
+      if (favorite) await api.secrets.favorite(project.id, meta.id);
+      else await api.secrets.unfavorite(project.id, meta.id);
+    } catch (caught) {
+      flip(!favorite);
+      setError(errorMessage(caught));
+    }
+  }
+
+  const describeFilter = [
+    query.trim() && `“${query.trim()}”`,
+    tag && `the tag “${tag}”`,
+    starredOnly && 'your favourites',
+  ]
+    .filter(Boolean)
+    .join(' and ');
 
   return (
     <div className="space-y-4">
       {secrets && secrets.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="relative w-full max-w-xs">
-            <SearchIcon className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint" />
-            <Input
-              type="search"
-              aria-label="Search secrets"
-              placeholder="Search secrets"
-              className="pl-9"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+            <div className="relative w-full max-w-xs">
+              <SearchIcon className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint" />
+              <Input
+                type="search"
+                aria-label="Search secrets"
+                placeholder="Search secrets"
+                className="pl-9"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </div>
+            {(knownTags.length > 0 || tag) && (
+              <Select
+                aria-label="Filter by tag"
+                className="w-40"
+                value={tag}
+                onChange={(e) => setTag(e.target.value)}
+              >
+                <option value="">All tags</option>
+                {tag && !knownTags.some((t) => t.toLowerCase() === tag.toLowerCase()) && (
+                  <option value={tag}>{tag}</option>
+                )}
+                {knownTags.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </Select>
+            )}
+            <Button
+              aria-pressed={starredOnly}
+              title="Show only your favourites"
+              className={cx(starredOnly && 'border-accent text-accent')}
+              onClick={() => setStarredOnly(!starredOnly)}
+            >
+              <StarIcon fill={starredOnly ? 'currentColor' : 'none'} />
+              Favourites
+            </Button>
           </div>
           {canWrite && !adding && (
             <Button variant="primary" onClick={() => setAdding(true)}>
@@ -348,6 +438,7 @@ export function SecretsTab({ project }: { project: Project }) {
       {adding && (
         <SecretEditor
           project={project}
+          knownTags={knownTags}
           onCancel={() => setAdding(false)}
           onDone={() => {
             setAdding(false);
@@ -377,7 +468,7 @@ export function SecretsTab({ project }: { project: Project }) {
 
       {filtered && filtered.length > 0 && (
         <Panel className="overflow-hidden">
-          <div className="hidden grid-cols-[1fr_9rem_8rem_1.25rem] gap-4 border-b border-line px-4 py-2 text-[11px] font-semibold uppercase tracking-wider text-faint sm:grid">
+          <div className="hidden grid-cols-[1fr_9rem_8rem_1.25rem] gap-4 border-b border-line py-2 pl-4 pr-12 text-[11px] font-semibold uppercase tracking-wider text-faint sm:grid">
             <span>Name</span>
             <span>Type</span>
             <span>Updated</span>
@@ -387,66 +478,91 @@ export function SecretsTab({ project }: { project: Project }) {
             {filtered.map((meta) => {
               const expanded = open === meta.id;
               const ssh = sshKeys[meta.id];
+              const tags = decrypted[meta.id]?.payload.tags ?? [];
               return (
                 <div key={meta.id}>
-                  <button
-                    type="button"
-                    disabled={!active}
-                    aria-expanded={expanded}
-                    onClick={() => setOpen(expanded ? undefined : meta.id)}
-                    className={cx(
-                      'grid w-full grid-cols-[1fr_auto] items-center gap-4 px-4 py-3 text-left transition-colors enabled:hover:bg-raised sm:grid-cols-[1fr_9rem_8rem_1.25rem]',
-                      expanded && 'bg-raised',
-                    )}
-                  >
-                    <span className="flex min-w-0 items-center gap-3">
-                      <span className="flex size-8 shrink-0 items-center justify-center rounded-md border border-line-strong bg-bg text-muted">
-                        <SecretTypeIcon type={meta.type} />
-                      </span>
-                      <span className="min-w-0">
-                        <span className="flex items-center gap-2">
-                          <span className="truncate font-semibold">{meta.label}</span>
-                          {(meta.attachmentCount ?? 0) > 0 && (
-                            <span
-                              className="flex shrink-0 items-center gap-0.5 text-[11px] text-faint"
-                              title={`${meta.attachmentCount} attached file${meta.attachmentCount === 1 ? '' : 's'}`}
-                            >
-                              <PaperclipIcon width={12} height={12} />
-                              {meta.attachmentCount}
+                  <div className={cx('flex items-center', expanded && 'bg-raised')}>
+                    <button
+                      type="button"
+                      disabled={!active}
+                      aria-expanded={expanded}
+                      onClick={() => setOpen(expanded ? undefined : meta.id)}
+                      className="grid min-w-0 flex-1 grid-cols-[1fr_auto] items-center gap-4 py-3 pl-4 text-left transition-colors enabled:hover:bg-raised sm:grid-cols-[1fr_9rem_8rem_1.25rem]"
+                    >
+                      <span className="flex min-w-0 items-center gap-3">
+                        <span className="flex size-8 shrink-0 items-center justify-center rounded-md border border-line-strong bg-bg text-muted">
+                          <SecretTypeIcon type={meta.type} />
+                        </span>
+                        <span className="min-w-0">
+                          <span className="flex items-center gap-2">
+                            <span className="truncate font-semibold">{meta.label}</span>
+                            {(meta.attachmentCount ?? 0) > 0 && (
+                              <span
+                                className="flex shrink-0 items-center gap-0.5 text-[11px] text-faint"
+                                title={`${meta.attachmentCount} attached file${meta.attachmentCount === 1 ? '' : 's'}`}
+                              >
+                                <PaperclipIcon width={12} height={12} />
+                                {meta.attachmentCount}
+                              </span>
+                            )}
+                          </span>
+                          {ssh && (
+                            <span className="block">
+                              <SshKeyBadge summary={ssh} />
+                            </span>
+                          )}
+                          {ssh?.warning && (
+                            <span className="block text-[11px] text-warn">{ssh.warning}</span>
+                          )}
+                          {tags.length > 0 && (
+                            <span className="mt-1 flex flex-wrap gap-1">
+                              {tags.map((t) => (
+                                <TagChip
+                                  key={t}
+                                  tag={t}
+                                  active={tag.toLowerCase() === t.toLowerCase()}
+                                />
+                              ))}
                             </span>
                           )}
                         </span>
-                        {ssh && (
-                          <span className="block">
-                            <SshKeyBadge summary={ssh} />
-                          </span>
-                        )}
-                        {ssh?.warning && (
-                          <span className="block text-[11px] text-warn">{ssh.warning}</span>
-                        )}
                       </span>
-                    </span>
-                    <span className="hidden text-[13px] text-muted sm:block">
-                      {secretType(meta.type).name}
-                    </span>
-                    <span
-                      className="hidden text-[13px] text-muted sm:block"
-                      title={new Date(meta.updatedAt).toLocaleString()}
-                    >
-                      {timeAgo(meta.updatedAt)}
-                    </span>
-                    <ChevronRightIcon
+                      <span className="hidden text-[13px] text-muted sm:block">
+                        {secretType(meta.type).name}
+                      </span>
+                      <span
+                        className="hidden text-[13px] text-muted sm:block"
+                        title={new Date(meta.updatedAt).toLocaleString()}
+                      >
+                        {timeAgo(meta.updatedAt)}
+                      </span>
+                      <ChevronRightIcon
+                        className={cx(
+                          'text-faint transition-transform',
+                          expanded && 'rotate-90 text-fg',
+                        )}
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={!!meta.favorite}
+                      aria-label={meta.favorite ? `Unstar ${meta.label}` : `Star ${meta.label}`}
+                      title={meta.favorite ? 'Remove from favourites' : 'Add to favourites'}
+                      onClick={() => void toggleFavorite(meta)}
                       className={cx(
-                        'text-faint transition-transform',
-                        expanded && 'rotate-90 text-fg',
+                        'flex w-12 shrink-0 items-center justify-center self-stretch transition-colors hover:text-fg',
+                        meta.favorite ? 'text-warn' : 'text-faint',
                       )}
-                    />
-                  </button>
+                    >
+                      <StarIcon fill={meta.favorite ? 'currentColor' : 'none'} />
+                    </button>
+                  </div>
                   {expanded && (
                     <SecretDetail
                       project={project}
                       meta={meta}
                       canWrite={canWrite}
+                      knownTags={knownTags}
                       onChanged={() => {
                         load();
                       }}
@@ -459,7 +575,7 @@ export function SecretsTab({ project }: { project: Project }) {
         </Panel>
       )}
       {filtered && filtered.length === 0 && secrets && secrets.length > 0 && (
-        <p className="text-[13px] text-muted">No secret matches “{query}”.</p>
+        <p className="text-[13px] text-muted">No secret matches {describeFilter}.</p>
       )}
       {secrets && !canWrite && active && secrets.length > 0 && (
         <p className="text-[12px] text-faint">
