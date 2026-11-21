@@ -1,6 +1,7 @@
 import {
   auditQuerySchema,
   createOrgRequest,
+  createWebhookRequest,
   orgMemberRequest,
   updateOrgMemberRequest,
   updateOrgRequest,
@@ -23,6 +24,7 @@ import {
   revokeOrgInvite,
   setOrgMemberRole,
 } from '../services/orgs';
+import { createWebhook, listWebhooks, removeWebhook, testWebhook } from '../services/webhooks';
 
 export function orgRoutes(deps: Deps) {
   const { db } = deps;
@@ -91,6 +93,26 @@ export function orgRoutes(deps: Deps) {
     await revokeOrgInvite(deps, c.get('auth'), idParam(c, 'orgId'), idParam(c, 'inviteId'));
     return c.body(null, 204);
   });
+
+  // --- webhooks (org owners) -------------------------------------------------
+
+  app.get('/:orgId/webhooks', async (c) =>
+    c.json({ webhooks: await listWebhooks(deps, c.get('auth'), idParam(c, 'orgId')) }),
+  );
+
+  app.post('/:orgId/webhooks', async (c) => {
+    const body = await parseBody(c, createWebhookRequest);
+    return c.json(await createWebhook(deps, c.get('auth'), idParam(c, 'orgId'), body), 201);
+  });
+
+  app.delete('/:orgId/webhooks/:webhookId', async (c) => {
+    await removeWebhook(deps, c.get('auth'), idParam(c, 'orgId'), idParam(c, 'webhookId'));
+    return c.body(null, 204);
+  });
+
+  app.post('/:orgId/webhooks/:webhookId/test', async (c) =>
+    c.json(await testWebhook(deps, c.get('auth'), idParam(c, 'orgId'), idParam(c, 'webhookId'))),
+  );
 
   return app;
 }

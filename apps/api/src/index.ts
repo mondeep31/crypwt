@@ -5,6 +5,7 @@ import { createApp } from './app';
 import { loadConfig } from './config';
 import { connect, schema } from './db';
 import { createMailer } from './lib/mailer';
+import { processOutbox } from './lib/notify';
 import { RateLimiter } from './lib/rate-limit';
 import { connectUnlockStore } from './lib/unlock-store';
 
@@ -16,7 +17,8 @@ async function main() {
   const { db, close } = await connect(config.databaseUrl, MIGRATIONS_DIR);
   const unlocks = await connectUnlockStore(config.redisUrl);
   const limiter = new RateLimiter();
-  const app = createApp({ db, config, mailer: createMailer(config), limiter, unlocks });
+  const mailer = createMailer(config);
+  const app = createApp({ db, config, mailer, limiter, unlocks });
 
   const purge = async () => {
     const now = new Date();
@@ -30,11 +32,25 @@ async function main() {
   );
   purgeTimer.unref();
 
+  // Watcher emails and org webhooks queued by the audit log.
+  let delivering = false;
+  const outboxTimer = setInterval(() => {
+    if (delivering) return;
+    delivering = true;
+    processOutbox({ db, config, mailer })
+      .catch((e) => console.error('outbox delivery failed:', e))
+      .finally(() => {
+        delivering = false;
+      });
+  }, 10_000);
+  outboxTimer.unref();
+
   const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
     console.log(`crypwt api listening on ${info.address}:${info.port}`);
   });
 
   const shutdown = () => {
+    clearInterval(outboxTimer);
     server.close(() => {
       limiter.stop();
       void Promise.allSettled([close(), unlocks.close()]).finally(() => process.exit(0));

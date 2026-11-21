@@ -15,10 +15,14 @@ export interface Mailer {
     target: InviteTarget | null,
     url: string,
   ): Promise<boolean>;
+  /** A plain-text notice to a project watcher. Resolves false without SMTP or on failure. */
+  sendNotification(to: string, subject: string, text: string): Promise<boolean>;
 }
 
 export function createMailer(config: Config): Mailer {
-  if (!config.smtpUrl) return { sendInvite: async () => false };
+  if (!config.smtpUrl) {
+    return { sendInvite: async () => false, sendNotification: async () => false };
+  }
   const transport = nodemailer.createTransport(config.smtpUrl);
   return {
     async sendInvite(to, inviterEmail, target, url) {
@@ -33,6 +37,15 @@ export function createMailer(config: Config): Mailer {
         return true;
       } catch (error) {
         console.error('invite email failed:', error instanceof Error ? error.message : error);
+        return false;
+      }
+    },
+    async sendNotification(to, subject, text) {
+      try {
+        await transport.sendMail({ from: config.mailFrom, to, subject, text });
+        return true;
+      } catch (error) {
+        console.error('notification email failed:', error instanceof Error ? error.message : error);
         return false;
       }
     },

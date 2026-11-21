@@ -52,6 +52,7 @@ services:
       # The dashboard container is the one proxy in front of the API.
       TRUST_PROXY: ${TRUST_PROXY:-1}
       SMTP_URL: ${SMTP_URL:-}
+      WEBHOOK_ALLOW_PRIVATE: ${WEBHOOK_ALLOW_PRIVATE:-false}
       MAIL_FROM: ${MAIL_FROM:-crypwt <no-reply@localhost>}
     read_only: true
     tmpfs: [/tmp]

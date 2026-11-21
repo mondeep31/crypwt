@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import type { Actor } from '../context';
 import type { Db, Tx } from '../db';
 import { schema } from '../db';
+import { enqueueNotifications } from './notify';
 
 export interface AuditEvent {
   action: string;
@@ -31,6 +32,11 @@ export async function audit(db: Db | Tx, actor: Actor, event: AuditEvent): Promi
     target: event.target ?? null,
     ip: actor.ip,
   });
+  await enqueueNotifications(
+    db,
+    { id: actor.user.id, email: actor.user.email, via: actor.via },
+    event,
+  );
 }
 
 /**
@@ -51,4 +57,9 @@ export async function auditLinkOpen(
     target: event.target,
     ip: event.ip,
   });
+  await enqueueNotifications(
+    db,
+    { id: null, email: null, via: 'link' },
+    { action: 'share.open', projectId: event.projectId, target: event.target },
+  );
 }

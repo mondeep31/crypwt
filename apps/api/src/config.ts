@@ -35,6 +35,11 @@ const schema = z.object({
   TRUST_PROXY: z.coerce.number().int().min(0).max(5).default(0),
   SMTP_URL: z.string().optional(),
   MAIL_FROM: z.string().default('crypwt <no-reply@localhost>'),
+  /**
+   * Lets org webhooks reach private, loopback and link-local addresses (and plain http on
+   * localhost). Off by default so a webhook cannot be pointed at internal services.
+   */
+  WEBHOOK_ALLOW_PRIVATE: bool,
 });
 
 export interface Config {
@@ -50,6 +55,8 @@ export interface Config {
   smtpUrl?: string;
   mailFrom: string;
   cookieSecure: boolean;
+  /** Optional so existing callers and test configs keep compiling; absent means false. */
+  webhookAllowPrivate?: boolean;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -74,5 +81,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     smtpUrl: v.SMTP_URL || undefined,
     mailFrom: v.MAIL_FROM,
     cookieSecure: v.WEB_ORIGIN.startsWith('https://'),
+    webhookAllowPrivate: v.WEBHOOK_ALLOW_PRIVATE,
   };
 }

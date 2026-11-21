@@ -41,6 +41,7 @@ import {
   revokeInvite,
   shareProject,
 } from '../services/sharing';
+import { unwatchProject, watchProject, withWatching } from '../services/watches';
 
 const ROTATION_BODY_LIMIT = 64 * 1024 * 1024;
 
@@ -54,7 +55,9 @@ export function projectRoutes(deps: Deps) {
     if (orgId !== undefined && !idSchema.safeParse(orgId).success) {
       throw badRequest('invalid orgId');
     }
-    return c.json({ projects: await listProjects(db, c.get('auth').user.id, { orgId }) });
+    const userId = c.get('auth').user.id;
+    const projects = await listProjects(db, userId, { orgId });
+    return c.json({ projects: await withWatching(db, userId, projects) });
   });
 
   app.post('/projects', async (c) => {
@@ -89,9 +92,23 @@ export function projectRoutes(deps: Deps) {
     return c.json(await getProject(db, auth.user.id, body.id), 201);
   });
 
-  app.get('/projects/:projectId', async (c) =>
-    c.json(await getProject(db, c.get('auth').user.id, idParam(c, 'projectId'))),
-  );
+  app.get('/projects/:projectId', async (c) => {
+    const userId = c.get('auth').user.id;
+    const project = await getProject(db, userId, idParam(c, 'projectId'));
+    return c.json(await withWatching(db, userId, project));
+  });
+
+  // --- watching: email notices when the project changes ----------------------
+
+  app.put('/projects/:projectId/watch', async (c) => {
+    await watchProject(db, c.get('auth').user.id, idParam(c, 'projectId'));
+    return c.body(null, 204);
+  });
+
+  app.delete('/projects/:projectId/watch', async (c) => {
+    await unwatchProject(db, c.get('auth').user.id, idParam(c, 'projectId'));
+    return c.body(null, 204);
+  });
 
   app.patch('/projects/:projectId', async (c) => {
     const auth = c.get('auth');

@@ -41,6 +41,14 @@ export async function createHarness(overrides: Partial<Config> = {}, limiter?: R
   });
 
   const sentInvites: { to: string; url: string }[] = [];
+  const sentNotifications: { to: string; subject: string; text: string }[] = [];
+  const mailer = {
+    sendInvite: async () => false,
+    sendNotification: async (to: string, subject: string, text: string) => {
+      sentNotifications.push({ to, subject, text });
+      return true;
+    },
+  };
   const config: Config = {
     env: 'test',
     port: 0,
@@ -63,7 +71,7 @@ export async function createHarness(overrides: Partial<Config> = {}, limiter?: R
     config,
     limiter: activeLimiter,
     unlocks,
-    mailer: { sendInvite: async () => false },
+    mailer,
   });
 
   const request = (path: string, init?: RequestInit) => app.request(`http://api.test${path}`, init);
@@ -141,6 +149,8 @@ export async function createHarness(overrides: Partial<Config> = {}, limiter?: R
     mcp,
     callTool,
     sentInvites,
+    sentNotifications,
+    mailer,
     unlocks,
     /** Moves the unlock store's clock forward, to test expiry without waiting. */
     advanceUnlockClock: (ms: number) => {

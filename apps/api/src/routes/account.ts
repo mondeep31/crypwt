@@ -42,6 +42,7 @@ import {
   removePasskey,
   verifyPasskeyUse,
 } from '../services/passkeys';
+import { listWatches } from '../services/watches';
 import { toAccount } from './auth';
 
 const MAX_TOKENS = 25;
@@ -219,6 +220,10 @@ export function accountRoutes(deps: Deps) {
     };
     return c.json(unlock);
   });
+
+  app.get('/watches', async (c) =>
+    c.json({ watches: await listWatches(db, c.get('auth').user.id) }),
+  );
 
   app.get('/sessions', async (c) => {
     const auth = c.get('auth');
