@@ -1,16 +1,57 @@
 import { lookup } from 'node:dns/promises';
+import type { LookupFunction } from 'node:net';
 import { BlockList, isIP } from 'node:net';
+import { Agent, fetch as undiciFetch } from 'undici';
 import { badRequest } from './http';
+
+/**
+ * A resolver that answers every name with one fixed address. Delivery connects through it,
+ * so the request goes to the address that was checked and a second DNS answer cannot
+ * redirect it. The URL is unchanged, so the Host header and the TLS certificate check
+ * still use the webhook's own host name.
+ */
+export function pinnedLookup(address: string): LookupFunction {
+  const family = isIP(address);
+  return (_hostname, options, callback) => {
+    if (options.all) callback(null, [{ address, family }]);
+    else callback(null, address, family);
+  };
+}
+
+/** Posts to `url` and returns the status; the response body is discarded. */
+async function post(url: string, init: RequestInit, pinnedAddress: string | null) {
+  if (!pinnedAddress) {
+    const response = await globalThis.fetch(url, init);
+    await response.body?.cancel().catch(() => {});
+    return { status: response.status };
+  }
+  const agent = new Agent({ connect: { lookup: pinnedLookup(pinnedAddress) } });
+  try {
+    const response = await undiciFetch(url, {
+      ...(init as Parameters<typeof undiciFetch>[1]),
+      dispatcher: agent,
+    });
+    await response.body?.cancel().catch(() => {});
+    return { status: response.status };
+  } finally {
+    await agent.close().catch(() => {});
+  }
+}
 
 /**
  * Network access used for webhooks. Tests swap these out so the suite never touches
  * the network; production uses the real resolver and fetch.
  */
 export const outbound: {
-  fetch: typeof fetch;
+  /** `pinnedAddress`, when set, is the only address the request may connect to. */
+  fetch: (
+    url: string,
+    init: RequestInit,
+    pinnedAddress: string | null,
+  ) => Promise<{ status: number }>;
   lookup: (host: string) => Promise<{ address: string; family: number }[]>;
 } = {
-  fetch: (input, init) => globalThis.fetch(input, init),
+  fetch: post,
   lookup: (host) => lookup(host, { all: true, verbatim: true }),
 };
 
@@ -57,6 +98,17 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
  * Throws a 400 with the reason.
  */
 export async function assertSafeWebhookUrl(raw: string, allowPrivate: boolean): Promise<URL> {
+  return (await resolveWebhookTarget(raw, allowPrivate)).url;
+}
+
+/**
+ * The checks of `assertSafeWebhookUrl`, plus the address that passed them, for delivery
+ * to connect to. `address` is null when private targets are allowed: nothing to pin.
+ */
+export async function resolveWebhookTarget(
+  raw: string,
+  allowPrivate: boolean,
+): Promise<{ url: URL; address: string | null }> {
   let url: URL;
   try {
     url = new URL(raw);
@@ -72,7 +124,7 @@ export async function assertSafeWebhookUrl(raw: string, allowPrivate: boolean): 
       throw badRequest('webhook URL must use https', 'invalid_webhook_url');
     }
   }
-  if (allowPrivate) return url;
+  if (allowPrivate) return { url, address: null };
 
   let addresses: string[];
   if (isIP(host)) {
@@ -91,5 +143,5 @@ export async function assertSafeWebhookUrl(raw: string, allowPrivate: boolean): 
       'private_webhook_url',
     );
   }
-  return url;
+  return { url, address: addresses[0]! };
 }

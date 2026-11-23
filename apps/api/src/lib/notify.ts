@@ -7,7 +7,7 @@ import { schema } from '../db';
 import { HttpError } from './http';
 import type { Mailer } from './mailer';
 import { openServerSide } from './secrets';
-import { assertSafeWebhookUrl, outbound } from './webhook-target';
+import { outbound, resolveWebhookTarget } from './webhook-target';
 
 /**
  * What a notification says about an audit event. Metadata only: the same fields the audit
@@ -306,23 +306,27 @@ export async function deliverWebhook(
   let error: string | null = null;
   try {
     // Checked again here: the name may resolve somewhere else than when it was added.
-    await assertSafeWebhookUrl(hook.url, deps.config.webhookAllowPrivate === true);
+    // The request then connects to the address that passed, not to a fresh DNS answer.
+    const target = await resolveWebhookTarget(hook.url, deps.config.webhookAllowPrivate === true);
     const secret = openServerSide(deps.config.encryptionKey, hook.secretEnc);
-    const response = await outbound.fetch(hook.url, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'user-agent': 'crypwt-webhook',
-        'x-crypwt-event': event.event,
-        'x-crypwt-delivery': event.id,
-        'x-crypwt-signature': signWebhook(secret, Math.floor(Date.now() / 1000), body),
+    const response = await outbound.fetch(
+      hook.url,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'user-agent': 'crypwt-webhook',
+          'x-crypwt-event': event.event,
+          'x-crypwt-delivery': event.id,
+          'x-crypwt-signature': signWebhook(secret, Math.floor(Date.now() / 1000), body),
+        },
+        body,
+        redirect: 'manual',
+        signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
       },
-      body,
-      redirect: 'manual',
-      signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
-    });
+      target.address,
+    );
     status = response.status;
-    await response.body?.cancel().catch(() => {});
     if (status >= 300 && status < 400) error = `redirect (HTTP ${status}) not followed`;
     else if (status < 200 || status >= 300) error = `HTTP ${status}`;
   } catch (e) {

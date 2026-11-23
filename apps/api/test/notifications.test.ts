@@ -3,7 +3,7 @@ import { createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { schema } from '../src/db';
 import { backoffMs, MAX_ATTEMPTS, processOutbox } from '../src/lib/notify';
-import { outbound } from '../src/lib/webhook-target';
+import { outbound, pinnedLookup } from '../src/lib/webhook-target';
 import { createHarness, type Harness, type TestUser } from './harness';
 
 const realNet = { ...outbound };
@@ -12,20 +12,26 @@ interface Call {
   url: string;
   init: RequestInit;
   body: string;
+  pinnedAddress: string | null;
 }
 let calls: Call[];
 let respond: () => Response;
+let lookups: number;
 
 let h: Harness;
 beforeEach(async () => {
   calls = [];
   respond = () => new Response('ok', { status: 200 });
-  outbound.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-    calls.push({ url: String(input), init: init!, body: String(init?.body) });
+  lookups = 0;
+  outbound.fetch = async (url, init, pinnedAddress) => {
+    calls.push({ url, init, body: String(init.body), pinnedAddress });
     return respond();
-  }) as typeof fetch;
+  };
   // Public by default; individual tests point names at private addresses.
-  outbound.lookup = async () => [{ address: '93.184.216.34', family: 4 }];
+  outbound.lookup = async () => {
+    lookups++;
+    return [{ address: '93.184.216.34', family: 4 }];
+  };
   h = await createHarness();
 });
 afterEach(async () => {
@@ -252,6 +258,56 @@ describe('org webhooks', () => {
     expect(calls).toEqual([]);
     const [hook] = (await alice.api.orgs.webhooks(orgId)).webhooks;
     expect(hook!.lastError).toMatch(/private/);
+  });
+
+  it('connects to the address it checked, resolving the name only once', async () => {
+    const { alice, orgId, project, secret } = await setup();
+    await alice.api.orgs.addWebhook(orgId, {
+      url: 'https://hooks.example.com/',
+      events: ['secret'],
+    });
+    // A rebinding name: public when checked, private on any later answer.
+    lookups = 0;
+    outbound.lookup = async () => {
+      lookups++;
+      return [{ address: lookups === 1 ? '93.184.216.34' : '10.1.2.3', family: 4 }];
+    };
+    await update(alice, project, secret);
+    expect(await deliver()).toMatchObject({ delivered: 1 });
+    expect(lookups).toBe(1);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      url: 'https://hooks.example.com/',
+      pinnedAddress: '93.184.216.34',
+    });
+  });
+
+  it('does not pin when private targets are allowed', async () => {
+    await h.close();
+    h = await createHarness({ webhookAllowPrivate: true });
+    const owner = await h.signUp('owner@example.com');
+    const org = await owner.api.orgs.create({ name: 'Internal' });
+    const { webhook } = await owner.api.orgs.addWebhook(org.id, {
+      url: 'http://localhost:8080/',
+      events: ['org'],
+    });
+    await owner.api.orgs.testWebhook(org.id, webhook.id);
+    expect(calls[0]!.pinnedAddress).toBeNull();
+  });
+
+  it('pins every lookup to one address, whatever name is asked for', () => {
+    const answers: unknown[] = [];
+    const v4 = pinnedLookup('93.184.216.34');
+    v4('evil.example.com', {}, (err, address, family) => answers.push([err, address, family]));
+    v4('evil.example.com', { all: true }, (err, list) => answers.push([err, list]));
+    pinnedLookup('2606:4700::1')('x.example.com', {}, (_e, address, family) =>
+      answers.push([address, family]),
+    );
+    expect(answers).toEqual([
+      [null, '93.184.216.34', 4],
+      [null, [{ address: '93.184.216.34', family: 4 }]],
+      ['2606:4700::1', 6],
+    ]);
   });
 
   it('retries failures with backoff and gives up after six attempts', async () => {
