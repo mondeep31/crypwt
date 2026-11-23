@@ -5,7 +5,7 @@ import {
   type WebhookInfo,
 } from '@crypwt/shared';
 import type { Command } from 'commander';
-import { CliError, info, out, table } from '../prompt';
+import { CliError, confirm, info, out, table } from '../prompt';
 import { findOrg, findProject, openApi } from '../session';
 
 const projectOf = (program: Command) => program.opts<{ project?: string }>().project;
@@ -34,6 +34,7 @@ async function findWebhook(api: ApiClient, orgId: string, id: string): Promise<W
 }
 
 function status(w: WebhookInfo): string {
+  if (!w.enabled) return 'disabled';
   if (!w.lastDeliveryAt) return 'never delivered';
   const when = w.lastDeliveryAt.replace('T', ' ').slice(0, 19);
   return w.lastError ? `${when} failed: ${w.lastError}` : `${when} ok (${w.lastStatus})`;
@@ -107,6 +108,38 @@ export function registerNotificationCommands(program: Command): void {
       const hook = await findWebhook(api, found.id, id);
       await api.orgs.removeWebhook(found.id, hook.id);
       info(`Removed the webhook to ${hook.url}.`);
+    });
+
+  for (const enabled of [false, true]) {
+    webhook
+      .command(`${enabled ? 'enable' : 'disable'} <id>`)
+      .description(
+        enabled
+          ? 'switch a webhook back on (its address is checked again)'
+          : 'switch a webhook off; queued deliveries are dropped',
+      )
+      .action(async (id: string, _opts: unknown, command: Command) => {
+        const { api } = await openApi();
+        const found = await findOrg(api, orgOf(command));
+        const hook = await findWebhook(api, found.id, id);
+        await api.orgs.updateWebhook(found.id, hook.id, { enabled });
+        info(`${enabled ? 'Enabled' : 'Disabled'} the webhook to ${hook.url}.`);
+      });
+  }
+
+  webhook
+    .command('rotate <id>')
+    .description('replace the signing secret; prints the new one once')
+    .option('-y, --yes', 'do not ask')
+    .action(async (id: string, opts: { yes?: boolean }, command: Command) => {
+      const { api } = await openApi();
+      const found = await findOrg(api, orgOf(command));
+      const hook = await findWebhook(api, found.id, id);
+      const question = `Replace the signing secret of ${hook.url}? The old one stops verifying at once.`;
+      if (!opts.yes && !(await confirm(question))) throw new CliError('not rotated');
+      const rotated = await api.orgs.rotateWebhookSecret(found.id, hook.id);
+      info('New signing secret, shown once. Update your receiver with it:');
+      out(rotated.secret);
     });
 
   webhook
