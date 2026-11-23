@@ -325,6 +325,12 @@ describe('org webhooks', () => {
       ).toBe(status);
       expect((await failure(user.api.orgs.removeWebhook(orgId, webhook.id))).status).toBe(status);
       expect((await failure(user.api.orgs.testWebhook(orgId, webhook.id))).status).toBe(status);
+      expect(
+        (await failure(user.api.orgs.updateWebhook(orgId, webhook.id, { enabled: false }))).status,
+      ).toBe(status);
+      expect((await failure(user.api.orgs.rotateWebhookSecret(orgId, webhook.id))).status).toBe(
+        status,
+      );
     }
 
     const tested = await alice.api.orgs.testWebhook(orgId, webhook.id);
@@ -343,6 +349,92 @@ describe('org webhooks', () => {
       expect.arrayContaining(['org.webhook_add', 'org.webhook_remove']),
     );
     expect(entries.find((e) => e.action === 'org.webhook_add')!.target).toBe('hooks.example.com');
+  });
+
+  it('switches a webhook off and on, dropping what was queued while off', async () => {
+    const { alice, orgId, project, secret } = await setup();
+    const { webhook } = await alice.api.orgs.addWebhook(orgId, {
+      url: 'https://hooks.example.com/',
+      events: ['secret'],
+    });
+    await update(alice, project, secret);
+    const off = await alice.api.orgs.updateWebhook(orgId, webhook.id, { enabled: false });
+    expect(off).toMatchObject({ id: webhook.id, enabled: false });
+    expect(await deliver()).toMatchObject({ delivered: 0, dropped: 1 });
+    expect(calls).toEqual([]);
+
+    const on = await alice.api.orgs.updateWebhook(orgId, webhook.id, { enabled: true });
+    expect(on.enabled).toBe(true);
+    await update(alice, project, { ...secret, version: secret.version + 1 });
+    expect(await deliver()).toMatchObject({ delivered: 1 });
+    expect(calls).toHaveLength(1);
+
+    const { entries } = await alice.api.orgs.audit(orgId);
+    const actions = entries.map((e) => e.action);
+    expect(actions).toEqual(expect.arrayContaining(['org.webhook_disable', 'org.webhook_enable']));
+    expect(entries.find((e) => e.action === 'org.webhook_disable')!.target).toBe(
+      'hooks.example.com',
+    );
+  });
+
+  it('checks the address again before switching a webhook back on', async () => {
+    const { alice, orgId } = await setup();
+    const { webhook } = await alice.api.orgs.addWebhook(orgId, {
+      url: 'https://hooks.example.com/',
+      events: ['org'],
+    });
+    await alice.api.orgs.updateWebhook(orgId, webhook.id, { enabled: false });
+    outbound.lookup = async () => [{ address: '10.1.2.3', family: 4 }];
+    expect(
+      (await failure(alice.api.orgs.updateWebhook(orgId, webhook.id, { enabled: true }))).code,
+    ).toBe('private_webhook_url');
+    const [hook] = (await alice.api.orgs.webhooks(orgId)).webhooks;
+    expect(hook!.enabled).toBe(false);
+  });
+
+  it('rotates the signing secret: the old one stops verifying at once', async () => {
+    const { alice, orgId } = await setup();
+    const { webhook, secret: oldSecret } = await alice.api.orgs.addWebhook(orgId, {
+      url: 'https://hooks.example.com/',
+      events: ['org'],
+    });
+    const rotated = await alice.api.orgs.rotateWebhookSecret(orgId, webhook.id);
+    expect(rotated.webhook.id).toBe(webhook.id);
+    expect(rotated.secret).not.toBe(oldSecret);
+    expect(rotated.secret).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const [row] = await h.db.select().from(schema.orgWebhooks);
+    expect(row!.secretEnc).not.toContain(rotated.secret);
+
+    await alice.api.orgs.testWebhook(orgId, webhook.id);
+    const call = calls.at(-1)!;
+    const header = (call.init.headers as Record<string, string>)['x-crypwt-signature']!;
+    const [, t, v1] = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(header)!;
+    const sign = (key: string) =>
+      createHmac('sha256', key).update(`${t}.${call.body}`).digest('hex');
+    expect(v1).toBe(sign(rotated.secret));
+    expect(v1).not.toBe(sign(oldSecret));
+
+    const { entries } = await alice.api.orgs.audit(orgId);
+    expect(entries.find((e) => e.action === 'org.webhook_rotate')!.target).toBe(
+      'hooks.example.com',
+    );
+  });
+
+  it('refuses changes to a webhook through another org', async () => {
+    const { alice, orgId } = await setup();
+    const { webhook } = await alice.api.orgs.addWebhook(orgId, {
+      url: 'https://hooks.example.com/',
+      events: ['org'],
+    });
+    const other = await alice.api.orgs.create({ name: 'Other' });
+    for (const attempt of [
+      alice.api.orgs.updateWebhook(other.id, webhook.id, { enabled: false }),
+      alice.api.orgs.rotateWebhookSecret(other.id, webhook.id),
+    ]) {
+      expect((await failure(attempt)).status).toBe(404);
+    }
+    const [hook] = (await alice.api.orgs.webhooks(orgId)).webhooks;
+    expect(hook!.enabled).toBe(true);
   });
 
   it('caps an org at ten webhooks', async () => {

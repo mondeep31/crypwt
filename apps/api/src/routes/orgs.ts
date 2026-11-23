@@ -6,6 +6,7 @@ import {
   orgTemplatesRequest,
   updateOrgMemberRequest,
   updateOrgRequest,
+  updateWebhookRequest,
 } from '@crypwt/shared';
 import { Hono } from 'hono';
 import type { AppEnv, Deps } from '../context';
@@ -29,7 +30,14 @@ import {
   setOrgTemplates,
   updateOrgPolicy,
 } from '../services/orgs';
-import { createWebhook, listWebhooks, removeWebhook, testWebhook } from '../services/webhooks';
+import {
+  createWebhook,
+  listWebhooks,
+  removeWebhook,
+  rotateWebhookSecret,
+  testWebhook,
+  updateWebhook,
+} from '../services/webhooks';
 
 export function orgRoutes(deps: Deps) {
   const { db } = deps;
@@ -128,6 +136,20 @@ export function orgRoutes(deps: Deps) {
     const body = await parseBody(c, createWebhookRequest);
     return c.json(await createWebhook(deps, c.get('auth'), idParam(c, 'orgId'), body), 201);
   });
+
+  app.patch('/:orgId/webhooks/:webhookId', async (c) => {
+    const body = await parseBody(c, updateWebhookRequest);
+    const auth = c.get('auth');
+    return c.json(
+      await updateWebhook(deps, auth, idParam(c, 'orgId'), idParam(c, 'webhookId'), body),
+    );
+  });
+
+  app.post('/:orgId/webhooks/:webhookId/rotate-secret', async (c) =>
+    c.json(
+      await rotateWebhookSecret(deps, c.get('auth'), idParam(c, 'orgId'), idParam(c, 'webhookId')),
+    ),
+  );
 
   app.delete('/:orgId/webhooks/:webhookId', async (c) => {
     await removeWebhook(deps, c.get('auth'), idParam(c, 'orgId'), idParam(c, 'webhookId'));

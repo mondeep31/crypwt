@@ -1,7 +1,13 @@
-import type { CreateWebhookRequest, WebhookCreated, WebhookInfo } from '@crypwt/shared';
+import type {
+  CreateWebhookRequest,
+  UpdateWebhookRequest,
+  WebhookCreated,
+  WebhookInfo,
+} from '@crypwt/shared';
 import { and, asc, count, eq } from 'drizzle-orm';
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { Actor, Deps } from '../context';
+import type { Tx } from '../db';
 import { schema } from '../db';
 import { audit } from '../lib/audit';
 import { conflict, notFound } from '../lib/http';
@@ -102,6 +108,83 @@ export async function removeWebhook(
       orgId,
       target: new URL(removed.url).host,
     });
+  });
+}
+
+/** Locks one webhook of the org for a change. */
+async function lockWebhook(tx: Tx, orgId: string, webhookId: string): Promise<WebhookRow> {
+  const [hook] = await tx
+    .select()
+    .from(schema.orgWebhooks)
+    .where(and(eq(schema.orgWebhooks.id, webhookId), eq(schema.orgWebhooks.orgId, orgId)))
+    .for('update');
+  if (!hook) throw notFound('webhook not found');
+  return hook;
+}
+
+/**
+ * Switches a webhook off or on. Off, queued deliveries are dropped when they come due.
+ * Switching on checks the address again, so a target that now resolves inside the
+ * network cannot come back to life.
+ */
+export async function updateWebhook(
+  deps: Deps,
+  actor: Actor,
+  orgId: string,
+  webhookId: string,
+  body: UpdateWebhookRequest,
+): Promise<WebhookInfo> {
+  const { db, config } = deps;
+  await requireOrgRole(db, orgId, actor.user.id, 'owner');
+  if (body.enabled) {
+    const [current] = await db
+      .select({ url: schema.orgWebhooks.url })
+      .from(schema.orgWebhooks)
+      .where(and(eq(schema.orgWebhooks.id, webhookId), eq(schema.orgWebhooks.orgId, orgId)))
+      .limit(1);
+    if (!current) throw notFound('webhook not found');
+    await assertSafeWebhookUrl(current.url, config.webhookAllowPrivate === true);
+  }
+  return db.transaction(async (tx) => {
+    const hook = await lockWebhook(tx, orgId, webhookId);
+    if (hook.enabled === body.enabled) return toWebhookInfo(hook);
+    const [updated] = await tx
+      .update(schema.orgWebhooks)
+      .set({ enabled: body.enabled })
+      .where(eq(schema.orgWebhooks.id, hook.id))
+      .returning();
+    await audit(tx, actor, {
+      action: body.enabled ? 'org.webhook_enable' : 'org.webhook_disable',
+      orgId,
+      target: new URL(hook.url).host,
+    });
+    return toWebhookInfo(updated!);
+  });
+}
+
+/** Replaces the signing secret. The new one is returned once; the old one stops at once. */
+export async function rotateWebhookSecret(
+  deps: Deps,
+  actor: Actor,
+  orgId: string,
+  webhookId: string,
+): Promise<WebhookCreated> {
+  const { db, config } = deps;
+  await requireOrgRole(db, orgId, actor.user.id, 'owner');
+  const secret = randomBytes(32).toString('base64url');
+  return db.transaction(async (tx) => {
+    const hook = await lockWebhook(tx, orgId, webhookId);
+    const [updated] = await tx
+      .update(schema.orgWebhooks)
+      .set({ secretEnc: sealServerSide(config.encryptionKey, secret) })
+      .where(eq(schema.orgWebhooks.id, hook.id))
+      .returning();
+    await audit(tx, actor, {
+      action: 'org.webhook_rotate',
+      orgId,
+      target: new URL(hook.url).host,
+    });
+    return { webhook: toWebhookInfo(updated!), secret };
   });
 }
 
