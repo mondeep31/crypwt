@@ -401,6 +401,8 @@ crypwt watch                      # email me when others change the project; unw
 crypwt org webhook add https://hooks.example.com/crypwt --events secret,member
 crypwt org webhook list
 crypwt org webhook test 3f2a9c1e  # id or its first characters
+crypwt org webhook disable 3f2a9c1e  # or: enable (checks the address again)
+crypwt org webhook rotate 3f2a9c1e   # new signing secret, printed once
 crypwt org webhook rm 3f2a9c1e
 
 # secrets
@@ -479,7 +481,7 @@ The log belongs to the organization and only **org owners** can read it, on the 
 - A deleted project's events stay in the log under its name, listed under **Deleted projects** in the project filter.
 - An org owner sees an **Audit log** link on each project page, which opens the log filtered to that project.
 
-Recorded actions include `org.create`, `org.policy`, `org.member_add`, `org.webhook_add`, `org.webhook_remove`, `org.templates`, `org.member_remove`, `org.member_role`, `org.invite`, `project.create`, `project.update`, `project.delete`, `member.share`, `member.invite`, `member.remove`, `member.role`, `member.key_handover`, `project.rotate_key`, `secret.create`, `secret.update`, `secret.rename`, `secret.read`, `secret.read_many`, `secret.delete`, `attachment.add`, `attachment.read`, `attachment.delete`, and `admin.user_delete` or `account.delete` when a member's account is deleted. A deleted person's entries keep their email address.
+Recorded actions include `org.create`, `org.policy`, `org.member_add`, `org.webhook_add`, `org.webhook_remove`, `org.webhook_enable`, `org.webhook_disable`, `org.webhook_rotate`, `org.templates`, `org.member_remove`, `org.member_role`, `org.invite`, `project.create`, `project.update`, `project.delete`, `member.share`, `member.invite`, `member.remove`, `member.role`, `member.key_handover`, `project.rotate_key`, `secret.create`, `secret.update`, `secret.rename`, `secret.read`, `secret.read_many`, `secret.delete`, `attachment.add`, `attachment.read`, `attachment.delete`, and `admin.user_delete` or `account.delete` when a member's account is deleted. A deleted person's entries keep their email address.
 
 ## Notifications and webhooks
 
@@ -507,6 +509,8 @@ Org owners add webhooks in **Organization settings > Webhooks** or with `crypwt 
 | `org`        | `org.member_add`, `org.member_role`, `org.invite`, `org.webhook_add`, `org.webhook_remove`, ... |
 
 An org has at most 10 webhooks. **Test** (or `crypwt org webhook test <id>`) sends a `webhook.test` event at once and shows the result. The list shows each webhook's last delivery status and error.
+
+**Disable** (or `crypwt org webhook disable <id>`) switches a webhook off without losing it. Deliveries queued while it is off are dropped, not saved for later. **Enable** switches it back on after checking its address again, so a name that now points inside the network stays off.
 
 Each delivery is a `POST` with a JSON body:
 
@@ -544,11 +548,11 @@ export function verifyCrypwt(rawBody, header, secret, toleranceSeconds = 300) {
 }
 ```
 
-The secret is stored encrypted with `APP_ENCRYPTION_KEY`. To change it, delete the webhook and add it again.
+The secret is stored encrypted with `APP_ENCRYPTION_KEY`. **Rotate secret** (or `crypwt org webhook rotate <id>`) replaces it and shows the new one once. The old secret stops verifying at once, so update the receiver right after rotating; deliveries it rejects in the meantime are retried on the schedule above.
 
 #### Allowed targets
 
-A webhook URL must use `https` and resolve only to public addresses. Private (10/8, 172.16/12, 192.168/16, fc00::/7), loopback, link-local (including 169.254.169.254 cloud metadata), carrier-grade NAT (100.64/10), multicast and unspecified addresses are refused, so a webhook cannot be aimed at services inside the server's network. The check runs when the webhook is added and again before every delivery, because DNS answers can change.
+A webhook URL must use `https` and resolve only to public addresses. Private (10/8, 172.16/12, 192.168/16, fc00::/7), loopback, link-local (including 169.254.169.254 cloud metadata), carrier-grade NAT (100.64/10), multicast and unspecified addresses are refused, so a webhook cannot be aimed at services inside the server's network. The check runs when the webhook is added, when it is enabled again, and before every delivery, because DNS answers can change. Each delivery then connects to the exact address that passed the check, so a name that answers differently a moment later (DNS rebinding) cannot redirect it. The request still carries the webhook's host name, and its TLS certificate is checked against that name.
 
 To deliver to an internal receiver, set `WEBHOOK_ALLOW_PRIVATE=true` on the API. That lifts the address check and also allows plain `http` to `localhost`, `127.0.0.1` and `::1`.
 
