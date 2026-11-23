@@ -70,8 +70,30 @@ export function OrgWebhooksSection({ orgId }: { orgId: string }) {
 
   function test(hook: WebhookInfo) {
     void attempt(hook.id, async () => {
-      const updated = await api.orgs.testWebhook(orgId, hook.id);
-      setWebhooks((list) => list?.map((w) => (w.id === updated.id ? updated : w)));
+      replace(await api.orgs.testWebhook(orgId, hook.id));
+    });
+  }
+
+  const replace = (updated: WebhookInfo) =>
+    setWebhooks((list) => list?.map((w) => (w.id === updated.id ? updated : w)));
+
+  function setEnabled(hook: WebhookInfo, enabled: boolean) {
+    void attempt(hook.id, async () => {
+      replace(await api.orgs.updateWebhook(orgId, hook.id, { enabled }));
+    });
+  }
+
+  async function rotate(hook: WebhookInfo) {
+    const ok = await confirm({
+      title: 'Replace the signing secret?',
+      body: `The old secret stops verifying at once, so ${hook.url} rejects deliveries until you give it the new one.`,
+      confirmLabel: 'Replace secret',
+    });
+    if (!ok) return;
+    void attempt(hook.id, async () => {
+      const rotated = await api.orgs.rotateWebhookSecret(orgId, hook.id);
+      setSecret(rotated.secret);
+      replace(rotated.webhook);
     });
   }
 
@@ -187,6 +209,20 @@ export function OrgWebhooksSection({ orgId }: { orgId: string }) {
               <div className="flex items-center gap-3">
                 <Button variant="ghost" busy={busy === hook.id} onClick={() => test(hook)}>
                   Test
+                </Button>
+                <Button
+                  variant="ghost"
+                  disabled={busy === hook.id}
+                  onClick={() => setEnabled(hook, !hook.enabled)}
+                >
+                  {hook.enabled ? 'Disable' : 'Enable'}
+                </Button>
+                <Button
+                  variant="ghost"
+                  disabled={busy === hook.id}
+                  onClick={() => void rotate(hook)}
+                >
+                  Rotate secret
                 </Button>
                 <Button
                   variant="ghost"
