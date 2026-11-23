@@ -1,40 +1,18 @@
-import { Command } from 'commander';
-import { registerAccountCommands } from './commands/account';
-import { registerAdminCommands } from './commands/admin';
-import { registerHealthCommands } from './commands/health';
-import { registerNotificationCommands } from './commands/notifications';
-import { registerOrgCommands } from './commands/orgs';
-import { registerProjectCommands } from './commands/projects';
-import { registerSecretCommands } from './commands/secrets';
-import { registerTransferCommands } from './commands/transfer';
 import { CliError } from './prompt';
+import { createProgram } from './program';
 import { describeError } from './session';
 
-const program = new Command();
+async function main(): Promise<void> {
+  // Bare `crypwt` in a terminal opens the interactive shell; anything else runs as before.
+  if (process.argv.length <= 2 && process.stdin.isTTY && process.stdout.isTTY) {
+    const { startShell } = await import('./shell/index');
+    await startShell();
+    return;
+  }
+  await createProgram().parseAsync();
+}
 
-program
-  .name('crypwt')
-  .description(
-    'Command line client for a crypwt vault. Secrets are decrypted on this machine only.',
-  )
-  .version('0.1.0')
-  .option('-p, --project <name>', 'act on this project instead of the selected one')
-  .enablePositionalOptions()
-  .showHelpAfterError('(run with --help for usage)');
-
-registerAccountCommands(program);
-registerOrgCommands(program);
-registerProjectCommands(program);
-registerSecretCommands(program);
-registerHealthCommands(program);
-registerTransferCommands(program);
-registerNotificationCommands(program);
-registerAdminCommands(program);
-
-// `run` passes everything after it to the child untouched.
-program.commands.find((command) => command.name() === 'run')?.passThroughOptions();
-
-program.parseAsync().catch((error: unknown) => {
+main().catch((error: unknown) => {
   process.stderr.write(`error: ${describeError(error)}\n`);
   process.exit(error instanceof CliError ? error.exitCode : 1);
 });

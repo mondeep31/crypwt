@@ -36,6 +36,7 @@ import {
   out,
   readStdin,
   table,
+  writeValue,
 } from '../prompt';
 import { findProject, findSecret, openApi, openVault } from '../session';
 
@@ -82,7 +83,7 @@ async function findAttachment(vault: Vault, project: Project, secretId: string, 
 
 /** Writes a value for capture: no trailing newline is added when piped. */
 function emit(value: string): void {
-  process.stdout.write(process.stdout.isTTY && !value.endsWith('\n') ? `${value}\n` : value);
+  writeValue(value);
 }
 
 async function upsert(

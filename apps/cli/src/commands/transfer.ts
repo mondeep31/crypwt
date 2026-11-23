@@ -17,7 +17,15 @@ import {
 } from '@crypwt/shared';
 import type { Command } from 'commander';
 import { readFileSync } from 'node:fs';
-import { askHidden, CliError, confirm, info, out, table } from '../prompt';
+import {
+  askHidden,
+  CliError,
+  confirm,
+  info,
+  out,
+  progress as showProgress,
+  table,
+} from '../prompt';
 import { findOrg, findProject, openVault } from '../session';
 import { writePrivate } from './secrets';
 
@@ -39,11 +47,10 @@ async function exportPassword(twice: boolean): Promise<string> {
   return password;
 }
 
-function progress(label: string) {
+function progressOf(label: string) {
   return (done: number, total: number) => {
-    if (process.stderr.isTTY) {
-      process.stderr.write(`\r${label} ${done}/${total}${done === total ? '\n' : ''}`);
-    }
+    showProgress(`${label} ${done}/${total}`);
+    if (done === total) showProgress(null);
   };
 }
 
@@ -150,7 +157,7 @@ export function registerTransferCommands(program: Command): void {
             const target =
               projects.find((p) => p.name === name && readable(p)) ??
               (await vault.createProject(org.id, name));
-            report(target, await vault.importItems(target, group, progress(name)));
+            report(target, await vault.importItems(target, group, progressOf(name)));
           }
           return;
         }
@@ -172,7 +179,7 @@ export function registerTransferCommands(program: Command): void {
         ) {
           throw new CliError('nothing imported (pass -y when there is no terminal)');
         }
-        report(project, await vault.importItems(project, items, progress('Importing')));
+        report(project, await vault.importItems(project, items, progressOf('Importing')));
       },
     );
 
@@ -219,7 +226,7 @@ export function registerTransferCommands(program: Command): void {
           content = secretsToCsv(all);
         } else {
           const password = await exportPassword(true);
-          const data = await vault.exportProjects(projects, progress('Exporting'));
+          const data = await vault.exportProjects(projects, progressOf('Exporting'));
           content = JSON.stringify(await sealExport(data, password));
         }
         try {
