@@ -445,6 +445,19 @@ crypwt admin delete dev@example.com
 
 `CRYPWT_ORG` and `CRYPWT_PROJECT` select an org or project for one command. `CRYPWT_EXPORT_PASSWORD` supplies the export password for unattended `import` and `export`. `-p <project>` does the same for project commands. `crypwt --help` lists everything.
 
+### Interactive shell
+
+Run `crypwt` with no arguments in a terminal to open a shell that stays open between commands. Every command above works in it, with or without a leading `/`: `/secret get db-root` is `crypwt secret get db-root`. Nothing in it is an AI model; each line makes the same API calls the command would.
+
+- Type `/` to list commands with their descriptions. Keep typing to narrow the list: `/sec` shows the secret commands, and `/get` also finds `secret get` and `ssh get`.
+- Arrow keys move through the list, Tab completes, Enter completes or runs, Esc closes it.
+- After a command, the list offers its arguments: secret labels for `/secret get`, project names for `/project use` and `-p`, org names for `/org use`, webhook ids for `/org webhook`, and the command's options after a `-`. Labels and names are fetched from the server when needed; values never are.
+- The line under the input shows the account, the selected org and project, whether the vault is unlocked, and the server.
+- Questions such as the master password appear in the input box; hidden answers show as dots.
+- Up and down recall earlier lines when the list is closed. Ctrl+C clears the line, or leaves on an empty one. `/clear` clears the screen and `/exit` leaves.
+
+The shell does not change how unlocking works: like any command, it uses the key kept by `crypwt unlock` or `crypwt login` until `/lock`. `crypwt run` and reading standard input (`--stdin`, `env push -`) need the terminal, so use them outside the shell. With arguments, or when input or output is not a terminal, `crypwt` behaves as before, so scripts are unaffected.
+
 ## MCP for agents
 
 The API serves a stateless MCP endpoint at `/api/mcp`. Create a token in **Account settings > Agents** or with `crypwt token create <name>`, then:
