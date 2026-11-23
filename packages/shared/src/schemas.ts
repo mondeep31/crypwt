@@ -274,6 +274,9 @@ export const createWebhookRequest = z.object({
   events: z.array(z.enum(WEBHOOK_EVENTS)).min(1).max(WEBHOOK_EVENTS.length),
 });
 export type CreateWebhookRequest = z.infer<typeof createWebhookRequest>;
+/** Switches a webhook off (queued deliveries are dropped) or back on. */
+export const updateWebhookRequest = z.object({ enabled: z.boolean() });
+export type UpdateWebhookRequest = z.infer<typeof updateWebhookRequest>;
 export const orgMemberRequest = z.object({ email: emailSchema, role: orgRoleSchema });
 export const updateOrgMemberRequest = z.object({ role: orgRoleSchema });
 

@@ -2,6 +2,7 @@ import type {
   AddAttachmentRequest,
   AddPasskeyRequest,
   CreateWebhookRequest,
+  UpdateWebhookRequest,
   OrgTemplate,
   UpdateOrgRequest,
   CreateShareRequest,
@@ -211,6 +212,11 @@ export function createApiClient(options: ApiClientOptions) {
         request<void>('DELETE', `${o(id)}/webhooks/${webhookId}`),
       testWebhook: (id: string, webhookId: string) =>
         post<WebhookInfo>(`${o(id)}/webhooks/${webhookId}/test`),
+      updateWebhook: (id: string, webhookId: string, body: UpdateWebhookRequest) =>
+        request<WebhookInfo>('PATCH', `${o(id)}/webhooks/${webhookId}`, body),
+      /** Replaces the signing secret; the new one is returned once. */
+      rotateWebhookSecret: (id: string, webhookId: string) =>
+        post<WebhookCreated>(`${o(id)}/webhooks/${webhookId}/rotate-secret`),
       remove: (id: string) => request<void>('DELETE', o(id)),
       audit: (id: string, query: AuditQuery = {}) => {
         const params = new URLSearchParams();
