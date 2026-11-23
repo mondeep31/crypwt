@@ -95,7 +95,7 @@ export function accountRoutes(deps: Deps) {
     const auth = c.get('auth');
     const body = await parseBody(c, deleteAccountRequest);
     await reauthenticate(auth.user, body.authKey, auth.ip);
-    await deleteUser(deps, auth, auth.user.id);
+    await deleteUser(deps, auth, auth.user.id, 'self');
     clearSessionCookie(c, config);
     return c.body(null, 204);
   });

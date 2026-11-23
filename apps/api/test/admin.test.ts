@@ -72,6 +72,15 @@ describe('instance administration', () => {
     expect((await h.mcp(mcpToken, 'tools/list')).status).toBe(200);
   });
 
+  it('never deletes the caller through the admin route, which skips the password', async () => {
+    // A stolen session alone must not be enough to delete an account.
+    expect((await failure(bob.api.admin.deleteUser(id(bob)))).status).toBe(403);
+    expect((await failure(admin.api.admin.deleteUser(id(admin)))).code).toBe('reauth_required');
+    const emails = (await admin.api.admin.users()).users.map((u) => u.email);
+    expect(emails).toContain('bob@example.com');
+    expect(emails).toContain('admin@example.com');
+  });
+
   it('does not let an admin disable or delete the last admin', async () => {
     expect((await failure(admin.api.admin.disableUser(id(admin)))).status).toBe(403);
     expect((await failure(admin.api.account.delete(admin.keys.authKey))).code).toBe(

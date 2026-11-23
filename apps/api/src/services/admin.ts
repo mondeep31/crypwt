@@ -117,16 +117,33 @@ export async function enableUser(deps: Deps, actor: Actor, userId: string): Prom
 }
 
 /**
- * Deletes an account: by an instance admin, or by the person themselves.
+ * Deletes an account: by an instance admin, or by the person themselves after re-entering
+ * their password.
  *
  * Projects and organizations that only this person belongs to go with them; nobody else
  * could ever decrypt those projects. Refused while the person is the only keyed owner of a
  * project, or the only owner of an organization, that other people still use. Every other
  * project they held the key of is flagged so its key is replaced.
  */
-export async function deleteUser(deps: Deps, actor: Actor, userId: string): Promise<void> {
-  const self = userId === actor.user.id;
-  if (!self) requireAdmin(actor);
+export async function deleteUser(
+  deps: Deps,
+  actor: Actor,
+  userId: string,
+  /**
+   * `self` only after the caller re-entered their password (the account route does that).
+   * The admin route never deletes the caller's own account, so it cannot skip that step.
+   */
+  how: 'self' | 'admin',
+): Promise<void> {
+  const self = how === 'self';
+  if (self) {
+    if (userId !== actor.user.id) throw forbidden('can only delete your own account');
+  } else {
+    requireAdmin(actor);
+    if (userId === actor.user.id) {
+      throw forbidden('delete your own account from account settings', 'reauth_required');
+    }
+  }
 
   const sessionIds = await deps.db.transaction(async (tx) => {
     const [target] = (await tx.select().from(u).where(eq(u.id, userId)).for('update')) as

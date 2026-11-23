@@ -28,7 +28,7 @@ export function adminRoutes(deps: Deps) {
   );
 
   app.delete('/users/:userId', async (c) => {
-    await deleteUser(deps, c.get('auth'), idParam(c, 'userId'));
+    await deleteUser(deps, c.get('auth'), idParam(c, 'userId'), 'admin');
     return c.body(null, 204);
   });
 
