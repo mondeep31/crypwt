@@ -26,9 +26,13 @@
     "@zxcvbn-ts/language-common": "^4.2.0",
     "commander": "^15.1.0",
     "hash-wasm": "^4.13.0",
+    "ink": "^8.0.0",
+    "react": "^19.3.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@types/react": "^19.3.0",
+    "ink-testing-library": "^4.0.0",
     "tsup": "^9.0.0",
     "tsx": "^4.23.15"
   }
