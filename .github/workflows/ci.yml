@@ -52,12 +52,24 @@ jobs:
       COMPOSE: docker compose -p crypwt --env-file /opt/crypwt/.env -f docker-compose.yml -f /opt/crypwt/compose.override.yml
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The CLI version counts the commits that changed it, so the history is needed.
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Work out the CLI version
+        run: echo "CRYPWT_VERSION=$(node apps/cli/scripts/version.mjs)" >> "$GITHUB_ENV"
       - run: $COMPOSE build --pull
       - run: $COMPOSE up -d --remove-orphans --wait --wait-timeout 300
-      - name: Check the site answers through nginx
+      - name: Check the site answers through nginx and serves the new CLI
         run: |
           for i in $(seq 1 30); do
-            if curl -fsS -H 'Host: crypwt.com' http://127.0.0.1/api/health; then exit 0; fi
+            if curl -fsS -H 'Host: crypwt.com' http://127.0.0.1/api/health &&
+              [ "$(curl -fsS -H 'Host: crypwt.com' http://127.0.0.1/cli/version.txt)" = "$CRYPWT_VERSION" ]; then
+              echo "serving CLI $CRYPWT_VERSION"
+              exit 0
+            fi
             sleep 2
           done
           $COMPOSE ps

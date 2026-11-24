@@ -17,8 +17,12 @@ RUN npm run build -w @crypwt/web
 # The CLI, served from this site: /install.sh and /cli/crypwt.tgz. It defaults to this
 # server's API, so `crypwt login` needs no --url.
 ARG CRYPWT_ORIGIN=http://localhost:3000
+# Computed from git history by apps/cli/scripts/version.mjs (the deploy job passes it in);
+# empty falls back to apps/cli/package.json.
+ARG CRYPWT_VERSION=
 COPY apps/cli apps/cli
-RUN CRYPWT_DEFAULT_API_URL="${CRYPWT_ORIGIN}/api" npm run build -w crypwt \
+RUN export CRYPWT_VERSION="${CRYPWT_VERSION}" \
+ && CRYPWT_DEFAULT_API_URL="${CRYPWT_ORIGIN}/api" npm run build -w crypwt \
  && node apps/cli/scripts/pack.mjs apps/web/public/cli \
  && sed "s|__ORIGIN__|${CRYPWT_ORIGIN}|g" apps/cli/scripts/install.sh > apps/web/public/install.sh
 

@@ -66,6 +66,8 @@ services:
       args:
         # The CLI served at /install.sh talks to this origin.
         CRYPWT_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
+        # The CLI version to build; set by the deploy job (node apps/cli/scripts/version.mjs).
+        CRYPWT_VERSION: ${CRYPWT_VERSION:-}
     restart: unless-stopped
     depends_on:
       api:
