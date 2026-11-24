@@ -23,7 +23,10 @@ const TAB = '\t';
 const DOWN = '\u001B[B';
 const ESC = '\u001B';
 
+const CTRL_C = '\u0003';
+
 function setup(runLine: (line: string) => Promise<LineResult> = async () => 'done') {
+  const onExit = vi.fn();
   const loadValues = vi.fn(async (kind: ValueKind): Promise<Value[]> =>
     kind === 'secret'
       ? [
@@ -39,6 +42,7 @@ function setup(runLine: (line: string) => Promise<LineResult> = async () => 'don
       runLine={run}
       loadValues={loadValues}
       readStatus={async () => status}
+      onExit={onExit}
     />,
   );
   const type = async (text: string) => {
@@ -48,7 +52,7 @@ function setup(runLine: (line: string) => Promise<LineResult> = async () => 'don
     }
     await tick();
   };
-  return { app, run, loadValues, type, frame: () => app.lastFrame() ?? '' };
+  return { app, run, loadValues, type, onExit, frame: () => app.lastFrame() ?? '' };
 }
 
 afterEach(() => void setIo(terminalIo));
@@ -149,5 +153,48 @@ describe('shell', () => {
     await type(ENTER);
     expect(frame()).toContain('error: no project "nope", run: /project list');
     expect(frame()).toContain('›');
+  });
+
+  describe('ctrl+c', () => {
+    it('leaves at once on an empty line', async () => {
+      const { type, onExit } = setup();
+      await type(CTRL_C);
+      expect(onExit).toHaveBeenCalledTimes(1);
+    });
+
+    it('clears the line first, then leaves on the second press', async () => {
+      const { type, onExit, frame } = setup();
+      await type('secret li');
+      await type(CTRL_C);
+      expect(onExit).not.toHaveBeenCalled();
+      expect(frame()).not.toContain('secret li');
+      expect(frame()).toContain('press ctrl+c again to exit');
+      await type(CTRL_C);
+      expect(onExit).toHaveBeenCalledTimes(1);
+    });
+
+    it('forgets the first press once you type again', async () => {
+      const { type, onExit, frame } = setup();
+      await type('abc');
+      await type(CTRL_C);
+      await type('x');
+      expect(frame()).not.toContain('press ctrl+c again');
+      await type(CTRL_C);
+      expect(onExit).not.toHaveBeenCalled();
+    });
+
+    it('needs two presses while a command runs', async () => {
+      let finish: (result: LineResult) => void = () => undefined;
+      const { type, onExit, frame } = setup(
+        () => new Promise<LineResult>((resolve) => (finish = resolve)),
+      );
+      await type(`/whoami${ENTER}`);
+      await type(CTRL_C);
+      expect(onExit).not.toHaveBeenCalled();
+      expect(frame()).toContain('press ctrl+c again to exit');
+      await type(CTRL_C);
+      expect(onExit).toHaveBeenCalledTimes(1);
+      finish('done');
+    });
   });
 });

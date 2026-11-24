@@ -18,6 +18,8 @@ export interface ShellDeps {
   runLine: (line: string) => Promise<LineResult>;
   loadValues: (kind: ValueKind, project?: string) => Promise<Value[]>;
   readStatus: () => Promise<Status>;
+  /** Leaves the shell; Ink's own exit unless a test supplies one. */
+  onExit?: () => void;
 }
 
 type ItemKind = 'banner' | 'command' | 'out' | 'info' | 'error';
@@ -100,8 +102,11 @@ function Line({ value, cursor }: { value: string; cursor: number }) {
   );
 }
 
-export function Shell({ commands, runLine, loadValues, readStatus }: ShellDeps) {
-  const { exit } = useApp();
+export function Shell({ commands, runLine, loadValues, readStatus, onExit }: ShellDeps) {
+  const app = useApp();
+  const exit = onExit ?? app.exit;
+  /** Set by a Ctrl+C that cleared text or met a running command; the next one leaves. */
+  const [exitArmed, setExitArmed] = useState(false);
   const [items, setItems] = useState<Item[]>(() => [
     item('banner', `crypwt ${VERSION}`),
     item('info', 'Type / to see commands, /help for help, /exit to leave.'),
@@ -236,14 +241,21 @@ export function Shell({ commands, runLine, loadValues, readStatus }: ShellDeps) 
       }
       return;
     }
+    // Ctrl+C clears the line first and leaves on the second press; on an empty line, at once.
+    const ctrlC = key.ctrl && char === 'c';
+    if (!ctrlC && exitArmed) setExitArmed(false);
     if (running) {
-      if (key.ctrl && char === 'c') exit();
+      if (ctrlC) {
+        if (exitArmed) exit();
+        else setExitArmed(true);
+      }
       return;
     }
 
-    if (key.ctrl && char === 'c') {
-      if (input) edit('');
-      else exit();
+    if (ctrlC) {
+      if (exitArmed || !input) return exit();
+      edit('');
+      setExitArmed(true);
       return;
     }
     if (key.ctrl && char === 'd' && !input) return exit();
@@ -376,8 +388,12 @@ export function Shell({ commands, runLine, loadValues, readStatus }: ShellDeps) 
       ) : (
         <Box paddingLeft={2} flexDirection="column">
           {completion.hint && !prompt && !running && <Text dimColor>{completion.hint}</Text>}
-          {!input && !prompt && !running && (
-            <Text dimColor>/ commands · ↑↓ history · ctrl+c exit</Text>
+          {exitArmed && !prompt ? (
+            <Text color="yellow">press ctrl+c again to exit</Text>
+          ) : (
+            !input &&
+            !prompt &&
+            !running && <Text dimColor>/ commands · ↑↓ history · ctrl+c exit</Text>
           )}
           <StatusLine status={status} />
         </Box>
