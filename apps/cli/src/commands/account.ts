@@ -12,6 +12,7 @@ import {
 } from '@crypwt/crypto';
 import { ApiError, MIN_PASSWORD_LENGTH, Vault } from '@crypwt/shared';
 import type { Command } from 'commander';
+import { browserLogin } from '../browser-login';
 import { ask, askHidden, CliError, confirm, info, masterPassword, out, table } from '../prompt';
 import {
   apiUrl,
@@ -102,38 +103,56 @@ export function registerAccountCommands(program: Command): void {
 
   program
     .command('login')
-    .description('log in and unlock the vault on this machine')
+    .description('log in: approve in the browser, or use the master password with --password')
     .option('--url <url>', 'server URL, e.g. https://vault.example.com/api')
-    .option('--email <email>')
+    .option('--email <email>', 'log in with this email and the master password')
+    .option('--password', 'type the master password here instead of approving in the browser')
+    .option('--no-browser', 'print the approval link without opening a browser')
     .option('--totp <code>', 'two-factor code')
-    .action(async (opts: { url?: string; email?: string; totp?: string }) => {
-      const url = apiUrl(opts.url);
-      const api = client(url);
-      const email = opts.email ?? readConfig().email ?? (await ask('Email: '));
-      const password = await masterPassword();
-
-      const pre = await api.auth.prelogin(email);
-      const { authKey, kek } = await derivePasswordKeys(password, pre.kdfSalt, pre.kdfParams);
-      let totpCode = opts.totp ?? process.env.CRYPWT_TOTP;
-      let session;
-      for (;;) {
-        try {
-          session = await api.auth.login({ email, authKey, totpCode, client: 'cli' });
-          break;
-        } catch (error) {
-          if (error instanceof ApiError && error.code === 'totp_required' && !totpCode) {
-            totpCode = await ask('Two-factor code: ');
-            continue;
-          }
-          throw error;
+    .action(
+      async (opts: {
+        url?: string;
+        email?: string;
+        password?: boolean;
+        browser: boolean;
+        totp?: string;
+      }) => {
+        const url = apiUrl(opts.url);
+        const api = client(url);
+        if (!opts.password && !opts.email && !process.env.CRYPWT_PASSWORD) {
+          const { token, vault } = await browserLogin(api, (t) => client(url, t), {
+            openBrowser: opts.browser,
+          });
+          await saveSession(url, vault.account.email, token, vault);
+          info(`Logged in as ${vault.account.email}.`);
+          return;
         }
-      }
-      const accountKey = unwrapAccountKey(kek, session.account.wrappedAccountKey);
-      wipe(kek);
-      const vault = Vault.fromAccountKey(client(url, session.token), session.account, accountKey);
-      await saveSession(url, session.account.email, session.token!, vault);
-      info(`Logged in as ${session.account.email}.`);
-    });
+        const email = opts.email ?? readConfig().email ?? (await ask('Email: '));
+        const password = await masterPassword();
+
+        const pre = await api.auth.prelogin(email);
+        const { authKey, kek } = await derivePasswordKeys(password, pre.kdfSalt, pre.kdfParams);
+        let totpCode = opts.totp ?? process.env.CRYPWT_TOTP;
+        let session;
+        for (;;) {
+          try {
+            session = await api.auth.login({ email, authKey, totpCode, client: 'cli' });
+            break;
+          } catch (error) {
+            if (error instanceof ApiError && error.code === 'totp_required' && !totpCode) {
+              totpCode = await ask('Two-factor code: ');
+              continue;
+            }
+            throw error;
+          }
+        }
+        const accountKey = unwrapAccountKey(kek, session.account.wrappedAccountKey);
+        wipe(kek);
+        const vault = Vault.fromAccountKey(client(url, session.token), session.account, accountKey);
+        await saveSession(url, session.account.email, session.token!, vault);
+        info(`Logged in as ${session.account.email}.`);
+      },
+    );
 
   program
     .command('logout')

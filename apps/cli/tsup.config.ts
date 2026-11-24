@@ -25,5 +25,8 @@ export default defineConfig({
   clean: true,
   banner: { js: '#!/usr/bin/env node' },
   noExternal: [/^@crypwt\//],
+  define: {
+    __CRYPWT_DEFAULT_API_URL__: JSON.stringify(process.env.CRYPWT_DEFAULT_API_URL ?? ''),
+  },
   onSuccess: async () => buildEnclaveHelper(),
 });

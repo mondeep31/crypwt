@@ -1,7 +1,8 @@
 import { decrypt, deriveSubkey, encrypt, fromBase64Url, toBase64Url, wipe } from '@crypwt/crypto';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { createECDH } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CliError } from './prompt';
 
@@ -49,7 +50,26 @@ function helperPath(): string | null {
     const path = fileURLToPath(new URL(relative, import.meta.url));
     if (existsSync(path)) return path;
   }
-  return null;
+  return buildHelper();
+}
+
+/**
+ * Installs that skipped the postinstall step (npm may refuse install scripts) build the
+ * helper here, once, if the Xcode command line tools are present.
+ */
+function buildHelper(): string | null {
+  if (process.platform !== 'darwin') return null;
+  const source = fileURLToPath(new URL('../native/macos/crypwt-enclave.swift', import.meta.url));
+  if (!existsSync(source) || !import.meta.url.includes('/dist/')) return null;
+  const target = fileURLToPath(new URL('./native/crypwt-enclave', import.meta.url));
+  try {
+    mkdirSync(dirname(target), { recursive: true });
+    process.stderr.write('Building the Touch ID helper (once)...\n');
+    execFileSync('swiftc', ['-O', source, '-o', target], { stdio: 'ignore', timeout: 180_000 });
+    return target;
+  } catch {
+    return null;
+  }
 }
 
 const execHelper: HelperRunner = (args) =>

@@ -13,7 +13,12 @@ import { enclaveAvailable, openSealedKey, sealAccountKey, UnusableSealedKeyError
 import { CliError, confirm, info, interactive, masterPassword } from './prompt';
 import { credentials, readConfig, writeConfig, type CredentialStore } from './store';
 
-export const DEFAULT_API_URL = 'http://localhost:3000/api';
+/** Set when a server builds the CLI it hands out, so `crypwt login` needs no --url there. */
+declare const __CRYPWT_DEFAULT_API_URL__: string | undefined;
+
+export const DEFAULT_API_URL =
+  (typeof __CRYPWT_DEFAULT_API_URL__ !== 'undefined' && __CRYPWT_DEFAULT_API_URL__) ||
+  'http://localhost:3000/api';
 
 export function apiUrl(override?: string): string {
   const url = override ?? process.env.CRYPWT_API_URL ?? readConfig().apiUrl ?? DEFAULT_API_URL;
