@@ -133,7 +133,7 @@ export function registerTransferCommands(program: Command): void {
           throw new CliError('--all-projects works with crypwt exports only');
         }
 
-        const vault = await openVault();
+        const vault = await openVault('import secrets');
         if (opts.allProjects) {
           const org = await findOrg(vault.api, opts.org);
           const groups = new Map<string, ImportItem[]>();
@@ -211,7 +211,7 @@ export function registerTransferCommands(program: Command): void {
             'a CSV export is not encrypted; pass --unencrypted to confirm you want that',
           );
         }
-        const vault = await openVault();
+        const vault = await openVault('export secrets to a file');
         const projects = await chooseProjects(vault, opts.all === true, opts.org, projectOf());
 
         let content: string;

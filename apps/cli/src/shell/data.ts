@@ -1,4 +1,4 @@
-import { apiUrl, findOrg, findProject, openApi } from '../session';
+import { apiUrl, findOrg, findProject, isKeyHeld, keyState, openApi } from '../session';
 import { credentials, readConfig } from '../store';
 import type { Value, ValueKind } from './complete';
 
@@ -36,7 +36,10 @@ export interface Status {
   org: string | null;
   project: string | null;
   loggedIn: boolean;
+  /** The key is held by this shell, or stored in plain form: nothing will ask. */
   unlocked: boolean;
+  /** The key is sealed; the first command that needs it asks for Touch ID. */
+  sealed?: boolean;
 }
 
 /** Read from local config and the credential store; no network. */
@@ -45,12 +48,15 @@ export async function readStatus(): Promise<Status> {
   let server = config.apiUrl ?? '';
   let loggedIn = false;
   let unlocked = false;
+  let sealed = false;
   try {
     const url = apiUrl();
     server = url;
     const store = await credentials(url);
     loggedIn = Boolean(store.get('token'));
-    unlocked = Boolean(store.get('account-key'));
+    const state = keyState(store);
+    unlocked = state === 'shell' || state === 'insecure' || isKeyHeld();
+    sealed = state === 'touch-id';
   } catch {
     // An invalid server URL shows up as logged out.
   }
@@ -67,5 +73,6 @@ export async function readStatus(): Promise<Status> {
     project: config.project?.name ?? null,
     loggedIn,
     unlocked,
+    sealed,
   };
 }

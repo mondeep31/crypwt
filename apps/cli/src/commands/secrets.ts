@@ -159,7 +159,7 @@ export function registerSecretCommands(program: Command): void {
       let rows: (SecretMeta & { tags?: string[] })[];
       // Tags are inside the encrypted payload, so filtering or showing them needs the vault.
       if (opts.tag !== undefined || opts.tags) {
-        const vault = await openVault();
+        const vault = await openVault('read tags');
         const project = await findProject(vault.api, projectOf());
         const all = await vault.readAll(project);
         rows = all
@@ -231,7 +231,7 @@ export function registerSecretCommands(program: Command): void {
     .option('--note <text>', 'free text stored encrypted with the secret')
     .option('--tag <tag>', 'tag the secret (repeatable; replaces existing tags)', collect)
     .action(async (label: string, opts: SetOptions) => {
-      const vault = await openVault();
+      const vault = await openVault(`save "${label}"`);
       const project = await findProject(vault.api, projectOf());
       const { secrets } = await vault.api.secrets.list(project.id);
       const existing = secrets.find((s) => s.label === label);
@@ -305,7 +305,7 @@ export function registerSecretCommands(program: Command): void {
     .option('--version <n>', 'an earlier version', (v) => Number.parseInt(v, 10))
     .option('--json', 'print all fields as JSON')
     .action(async (label: string, opts: { field?: string; version?: number; json?: boolean }) => {
-      const vault = await openVault();
+      const vault = await openVault(`show "${label}"`);
       const project = await findProject(vault.api, projectOf());
       const meta = await findSecret(vault.api, project, label);
       const { payload } = await vault.readSecret(project, meta.id, opts.version);
@@ -378,6 +378,49 @@ export function registerSecretCommands(program: Command): void {
     });
 
   secret
+    .command('info <label>')
+    .description(
+      'what is known about a secret without decrypting it; never asks, never shows values',
+    )
+    .option('--json', 'print as JSON')
+    .action(async (label: string, opts: { json?: boolean }) => {
+      const { api } = await openApi();
+      const project = await findProject(api, projectOf());
+      const meta = await findSecret(api, project, label);
+      const { versions } = await api.secrets.versions(project.id, meta.id);
+      const latest = versions.find((v) => v.version === meta.version) ?? versions[0];
+      const details = {
+        label: meta.label,
+        type: meta.type,
+        project: project.name,
+        version: meta.version,
+        versions: versions.length,
+        created: meta.createdAt,
+        updated: meta.updatedAt,
+        updatedBy: latest?.createdByEmail ?? null,
+        starred: meta.favorite === true,
+        attachments: meta.attachmentCount ?? 0,
+      };
+      if (opts.json) return out(JSON.stringify(details, null, 2));
+      const when = (iso: string) => `${iso.replace('T', ' ').slice(0, 19)} UTC`;
+      out(
+        table([
+          ['label', details.label],
+          ['type', details.type],
+          ['project', details.project],
+          ['version', `v${details.version} (${details.versions} kept)`],
+          ['created', when(details.created)],
+          [
+            'updated',
+            `${when(details.updated)}${details.updatedBy ? ` by ${details.updatedBy}` : ''}`,
+          ],
+          ['starred', details.starred ? 'yes' : 'no'],
+          ['attachments', String(details.attachments)],
+        ]),
+      );
+    });
+
+  secret
     .command('share <label>')
     .description('print a one-time link that reveals the secret once, to anyone who has it')
     .option('-e, --expires <time>', '1h | 1d | 7d', '1d')
@@ -385,7 +428,7 @@ export function registerSecretCommands(program: Command): void {
       const hours = SHARE_EXPIRY[opts.expires];
       if (!hours)
         throw new CliError(`--expires must be one of: ${Object.keys(SHARE_EXPIRY).join(', ')}`);
-      const vault = await openVault();
+      const vault = await openVault(`make a share link for "${label}"`);
       const project = await findProject(vault.api, projectOf());
       const meta = await findSecret(vault.api, project, label);
       const { link, expiresAt } = await vault.shareSecret(project, meta.id, hours);
@@ -413,7 +456,7 @@ export function registerSecretCommands(program: Command): void {
       if (size > MAX_ATTACHMENT_BYTES) {
         throw new CliError(`files can be at most ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MiB`);
       }
-      const vault = await openVault();
+      const vault = await openVault(`attach a file to "${label}"`);
       const project = await findProject(vault.api, projectOf());
       const meta = await findSecret(vault.api, project, label);
       const name = opts.name ?? basename(file);
@@ -429,7 +472,7 @@ export function registerSecretCommands(program: Command): void {
     .command('files <label>')
     .description('list the files attached to a secret')
     .action(async (label: string) => {
-      const vault = await openVault();
+      const vault = await openVault(`list the files of "${label}"`);
       const project = await findProject(vault.api, projectOf());
       const meta = await findSecret(vault.api, project, label);
       const files = await vault.listAttachments(project, meta.id);
@@ -451,7 +494,7 @@ export function registerSecretCommands(program: Command): void {
     .option('-o, --output <path>', 'where to write it (default: ./<name>)')
     .option('-f, --force', 'overwrite an existing file')
     .action(async (label: string, name: string, opts: { output?: string; force?: boolean }) => {
-      const vault = await openVault();
+      const vault = await openVault(`save a file from "${label}"`);
       const project = await findProject(vault.api, projectOf());
       const meta = await findSecret(vault.api, project, label);
       const attachment = await findAttachment(vault, project, meta.id, name);
@@ -474,7 +517,7 @@ export function registerSecretCommands(program: Command): void {
     .description('delete an attached file')
     .option('-y, --yes', 'do not ask')
     .action(async (label: string, name: string, opts: { yes?: boolean }) => {
-      const vault = await openVault();
+      const vault = await openVault(`detach a file from "${label}"`);
       const project = await findProject(vault.api, projectOf());
       const meta = await findSecret(vault.api, project, label);
       const attachment = await findAttachment(vault, project, meta.id, name);
@@ -501,7 +544,7 @@ export function registerSecretCommands(program: Command): void {
     .action(async (file: string, opts: { label: string; merge?: boolean }) => {
       const values = parseDotenv(file === '-' ? await readStdin() : readFileSync(file, 'utf8'));
       if (Object.keys(values).length === 0) throw new CliError('the file defines no variables');
-      const vault = await openVault();
+      const vault = await openVault(`save env "${opts.label}"`);
       const project = await findProject(vault.api, projectOf());
       const result = await upsert(vault, project, opts.label, 'env', (existing) => ({
         fields: opts.merge ? { ...existing?.payload.fields, ...values } : values,
@@ -518,7 +561,7 @@ export function registerSecretCommands(program: Command): void {
     .option('-l, --label <label>', 'label to read', 'env')
     .option('-o, --output <file>', 'write to a file readable only by you')
     .action(async (opts: { label: string; output?: string }) => {
-      const vault = await openVault();
+      const vault = await openVault(`show env "${opts.label}"`);
       const project = await findProject(vault.api, projectOf());
       const meta = await findSecret(vault.api, project, opts.label);
       const text = formatDotenv((await vault.readSecret(project, meta.id)).payload.fields);
@@ -536,7 +579,7 @@ export function registerSecretCommands(program: Command): void {
     .option('-l, --label <label>', 'environment set to inject (default: every env secret)', collect)
     .argument('<command...>')
     .action(async (command: string[], opts: { label?: string[] }) => {
-      const vault = await openVault();
+      const vault = await openVault(`run ${command.join(' ')} with your env`);
       const project = await findProject(vault.api, projectOf());
       const all = await vault.readAll(project, 'env');
       const chosen = opts.label
@@ -600,7 +643,7 @@ export function registerSecretCommands(program: Command): void {
         else if (key.encrypted) {
           info('This key is passphrase-protected; add --passphrase to store the passphrase too.');
         }
-        const vault = await openVault();
+        const vault = await openVault(`save SSH key "${label}"`);
         const project = await findProject(vault.api, projectOf());
         const result = await upsert(vault, project, label, 'ssh_key', () => ({ fields }));
         info(
@@ -616,7 +659,7 @@ export function registerSecretCommands(program: Command): void {
     .option('-o, --output <file>', 'write the private key to a file readable only by you')
     .option('--public', 'print the public key instead')
     .action(async (label: string, opts: { output?: string; public?: boolean }) => {
-      const vault = await openVault();
+      const vault = await openVault(`show SSH key "${label}"`);
       const project = await findProject(vault.api, projectOf());
       const meta = await findSecret(vault.api, project, label);
       const { fields } = (await vault.readSecret(project, meta.id)).payload;
@@ -648,7 +691,7 @@ export function registerSecretCommands(program: Command): void {
     .action(async (label: string, seed?: string) => {
       const value = seed ?? (await askHidden('Secret or otpauth URI: '));
       parseTotp(value);
-      const vault = await openVault();
+      const vault = await openVault(`save MFA seed "${label}"`);
       const project = await findProject(vault.api, projectOf());
       const result = await upsert(vault, project, label, 'totp', () => ({
         fields: { seed: value.trim() },
@@ -661,7 +704,7 @@ export function registerSecretCommands(program: Command): void {
     .alias('get')
     .description('print the current code')
     .action(async (label: string) => {
-      const vault = await openVault();
+      const vault = await openVault(`show the MFA code for "${label}"`);
       const project = await findProject(vault.api, projectOf());
       const meta = await findSecret(vault.api, project, label);
       const { fields } = (await vault.readSecret(project, meta.id)).payload;

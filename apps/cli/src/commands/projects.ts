@@ -43,7 +43,7 @@ export function registerProjectCommands(program: Command): void {
     .option('-d, --description <text>')
     .option('-o, --org <name>', 'organization (default: the selected one)')
     .action(async (name: string, opts: { description?: string; org?: string }) => {
-      const vault = await openVault();
+      const vault = await openVault(`create project "${name}"`);
       const org = await findOrg(vault.api, opts.org);
       const created = await vault.createProject(org.id, name, opts.description);
       writeConfig({
@@ -118,7 +118,7 @@ export function registerProjectCommands(program: Command): void {
       if (!(ASSIGNABLE_ROLES as readonly string[]).includes(opts.role)) {
         throw new CliError(`role must be one of: ${ASSIGNABLE_ROLES.join(', ')}`);
       }
-      const vault = await openVault();
+      const vault = await openVault(`share a project with ${email}`);
       const found = await findProject(vault.api, projectOf(program));
       const result = await vault.api.members.share(found.id, {
         email,
@@ -151,7 +151,7 @@ export function registerProjectCommands(program: Command): void {
     .command('unshare <email>')
     .description('remove access to the project')
     .action(async (email: string) => {
-      const vault = await openVault();
+      const vault = await openVault(`remove ${email} and rotate the project key`);
       const found = await findProject(vault.api, projectOf(program));
       const { members, invites } = await vault.api.members.list(found.id);
       const address = email.trim().toLowerCase();

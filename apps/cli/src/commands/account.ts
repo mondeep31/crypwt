@@ -13,7 +13,17 @@ import {
 import { ApiError, MIN_PASSWORD_LENGTH, Vault } from '@crypwt/shared';
 import type { Command } from 'commander';
 import { ask, askHidden, CliError, confirm, info, masterPassword, out, table } from '../prompt';
-import { apiUrl, clearSession, client, openApi, openVault, saveSession } from '../session';
+import {
+  apiUrl,
+  clearSession,
+  client,
+  keyState,
+  openApi,
+  openVault,
+  saveSession,
+  setInsecureKeyStore,
+  type KeyState,
+} from '../session';
 import { credentials, readConfig } from '../store';
 
 async function newPassword(): Promise<string> {
@@ -29,6 +39,20 @@ function checked(password: string): string {
   }
   return password;
 }
+
+const KEY_STATE: Record<KeyState, string> = {
+  'touch-id': 'sealed, Touch ID opens it',
+  insecure: 'stored in plain form (crypwt unlock --secure to stop)',
+  shell: 'unlocked in this shell',
+  locked: 'not stored, commands ask for the master password',
+};
+
+const UNLOCK_MESSAGE: Record<KeyState, string> = {
+  'touch-id': 'Unlocked. Commands that read secrets ask for Touch ID.',
+  insecure: 'Unlocked. The key is stored in plain form; nothing will ask again.',
+  shell: 'Unlocked for this shell.',
+  locked: 'No Touch ID here, so the key is not stored; commands ask for the master password.',
+};
 
 function showRecoveryKey(recoveryKey: string): void {
   info('\nRecovery key. It is shown once and is the only way back in if you forget the password:');
@@ -135,17 +159,33 @@ export function registerAccountCommands(program: Command): void {
 
   program
     .command('unlock')
-    .description('enter the master password once so later commands do not ask')
-    .action(async () => {
-      await openVault();
-      info('Unlocked.');
+    .description('enter the master password once; later commands ask for Touch ID instead')
+    .option(
+      '--remember-insecurely',
+      'store the key in plain form so nothing asks again (any program running as you can read it)',
+    )
+    .option('--secure', 'stop storing the key in plain form')
+    .action(async (opts: { rememberInsecurely?: boolean; secure?: boolean }) => {
+      const url = apiUrl();
+      if (opts.rememberInsecurely) {
+        info('WARNING: with the key stored in plain form, any program running as you, AI agents');
+        info('included, can read every secret you have access to without asking.');
+        if (!(await confirm('Store the key in plain form?'))) throw new CliError('not changed');
+      }
+      // Start from the password, so the key is sealed afresh.
+      await clearSession(url, true);
+      const vault = await openVault();
+      if (opts.rememberInsecurely || opts.secure) {
+        await setInsecureKeyStore(url, opts.rememberInsecurely === true, vault);
+      }
+      info(UNLOCK_MESSAGE[keyState(await credentials(url))]);
     });
 
   program
     .command('sync')
     .description('hand keys to newly shared members and rotate keys after removals')
     .action(async () => {
-      await openVault();
+      await openVault('hand keys to new members');
       info('Up to date.');
     });
 
@@ -155,7 +195,7 @@ export function registerAccountCommands(program: Command): void {
     .action(async () => {
       const { api, url } = await openApi();
       const account = await api.account.get();
-      const unlocked = (await credentials(url)).get('account-key') !== null;
+      const state = keyState(await credentials(url));
       out(
         table([
           ['email', account.email],
@@ -163,7 +203,7 @@ export function registerAccountCommands(program: Command): void {
           ['fingerprint', fingerprint(fromBase64Url(account.publicKey))],
           ['two-factor', account.totpEnabled ? 'on' : 'off'],
           ['confirm agent shares', account.confirmAgentShares ? 'on' : 'off'],
-          ['state', unlocked ? 'unlocked' : 'locked'],
+          ['key', KEY_STATE[state]],
           ['project', readConfig().project?.name ?? '-'],
         ]),
       );
@@ -173,7 +213,7 @@ export function registerAccountCommands(program: Command): void {
     .command('password')
     .description('change the master password')
     .action(async () => {
-      const vault = await openVault();
+      const vault = await openVault('change your master password');
       const { account } = vault;
       const current = await derivePasswordKeys(
         await masterPassword('Current master password: '),

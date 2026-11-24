@@ -73,7 +73,7 @@ describe('sealed account key', () => {
 
   it('reports a damaged store', async () => {
     previous = setHelperRunner(fakeEnclave());
-    await expect(openSealedKey('not json', 'x')).rejects.toThrow(/damaged/);
+    await expect(openSealedKey('not json', 'x')).rejects.toThrow(/another Mac or is damaged/);
   });
 
   it('treats a missing helper as no enclave', async () => {

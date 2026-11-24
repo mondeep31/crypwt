@@ -347,7 +347,7 @@ export function registerOrgCommands(program: Command): void {
     .command('remove <email>')
     .description('remove someone from the organization and all of its projects')
     .action(async (email: string, _opts: unknown, command: Command) => {
-      const vault = await openVault();
+      const vault = await openVault(`remove ${email} and rotate project keys`);
       const found = await findOrg(vault.api, orgOf(command));
       const { members, invites } = await vault.api.orgs.members(found.id);
       const address = email.trim().toLowerCase();

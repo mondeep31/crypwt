@@ -30,6 +30,14 @@ export interface HelperResult {
 }
 export type HelperRunner = (args: string[]) => Promise<HelperResult>;
 
+/** The stored key cannot be opened on this Mac at all; the password has to be used. */
+export class UnusableSealedKeyError extends CliError {
+  constructor() {
+    super('the stored key belongs to another Mac or is damaged');
+    this.name = 'UnusableSealedKeyError';
+  }
+}
+
 /** Exit codes of crypwt-enclave. */
 const CODE = { badInput: 65, unavailable: 69, cancelled: 75 } as const;
 
@@ -86,9 +94,7 @@ function wrappingKey(shared: Uint8Array, ephemeralPublic: Uint8Array): Uint8Arra
 function helperFailure(result: HelperResult, action: string): CliError {
   if (result.code === CODE.cancelled)
     return new CliError('Touch ID was cancelled; nothing was decrypted');
-  if (result.code === CODE.badInput) {
-    return new CliError('the stored key belongs to another Mac or is damaged, run: crypwt unlock');
-  }
+  if (result.code === CODE.badInput) return new UnusableSealedKeyError();
   const detail = result.stderr.trim().replace(/^crypwt-enclave: /, '');
   return new CliError(`could not ${action} with the Secure Enclave${detail ? ` (${detail})` : ''}`);
 }
@@ -120,7 +126,7 @@ export async function openSealedKey(stored: string, reason: string): Promise<Uin
     sealed = JSON.parse(stored) as SealedKey;
     if (sealed.v !== 1) throw new Error('version');
   } catch {
-    throw new CliError('the stored key is damaged, run: crypwt unlock');
+    throw new UnusableSealedKeyError();
   }
   const ephemeralPublic = fromBase64Url(sealed.ephemeralPublicKey);
   const result = await runner([
@@ -135,6 +141,8 @@ export async function openSealedKey(stored: string, reason: string): Promise<Uin
   const key = wrappingKey(shared, ephemeralPublic);
   try {
     return decrypt(key, sealed.box, BOX_CONTEXT);
+  } catch {
+    throw new UnusableSealedKeyError();
   } finally {
     wipe(shared, key);
   }
