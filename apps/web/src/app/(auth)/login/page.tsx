@@ -8,6 +8,7 @@ import { Button, ErrorText, Field, Input } from '@/components/ui';
 import { KeyIcon } from '@/components/icons';
 import { passkeySupport, usePasskeyShortcut } from '@/lib/passkey';
 import { errorMessage, useVault } from '@/lib/vault-context';
+import { takeReturnTo } from '@/lib/return-to';
 
 export default function LoginPage() {
   const { state, login, loginWithPasskey } = useVault();
@@ -43,7 +44,7 @@ export default function LoginPage() {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (state.status === 'unlocked') router.replace('/projects');
+    if (state.status === 'unlocked') router.replace(takeReturnTo());
     if (state.status === 'locked') router.replace('/unlock');
   }, [state.status, router]);
 

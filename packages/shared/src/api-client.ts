@@ -15,6 +15,9 @@ import type {
   CreateSecretRequest,
   CreateTokenRequest,
   LoginRequest,
+  CliLoginApproveRequest,
+  CliLoginPollRequest,
+  CliLoginStartRequest,
   RecoverCompleteRequest,
   RegisterRequest,
   RotateProjectRequest,
@@ -38,6 +41,9 @@ import type {
   AuditPage,
   AuditQuery,
   AuthResponse,
+  CliLoginInfo,
+  CliLoginPoll,
+  CliLoginStart,
   PasskeyAssertionOptions,
   PasskeyInfo,
   PasskeyLoginResponse,
@@ -147,6 +153,11 @@ export function createApiClient(options: ApiClientOptions) {
         }),
       login: (body: LoginRequest) => post<AuthResponse>('/v1/auth/login', body),
       logout: () => post<void>('/v1/auth/logout'),
+      /** Starts a browser-approved CLI login; nothing secret is sent. */
+      cliLoginStart: (body: CliLoginStartRequest) =>
+        post<CliLoginStart>('/v1/auth/cli-login', body),
+      cliLoginPoll: (body: CliLoginPollRequest) =>
+        post<CliLoginPoll>('/v1/auth/cli-login/poll', body),
       recoverStart: (email: string, recoveryAuthKey: string) =>
         post<RecoverStartResponse>('/v1/auth/recover/start', { email, recoveryAuthKey }),
       recoverComplete: (body: RecoverCompleteRequest) =>
@@ -172,6 +183,12 @@ export function createApiClient(options: ApiClientOptions) {
       createUnlockGrant: () => post<UnlockGrant>('/v1/account/unlock'),
       unlockGrant: () => get<{ grant: UnlockGrant | null }>('/v1/account/unlock'),
       endUnlockGrant: () => request<void>('DELETE', '/v1/account/unlock'),
+      cliLogin: (code: string) =>
+        get<CliLoginInfo>(`/v1/account/cli-login/${encodeURIComponent(code)}`),
+      approveCliLogin: (code: string, body: CliLoginApproveRequest) =>
+        post<void>(`/v1/account/cli-login/${encodeURIComponent(code)}/approve`, body),
+      denyCliLogin: (code: string) =>
+        post<void>(`/v1/account/cli-login/${encodeURIComponent(code)}/deny`),
       sessions: () => get<{ sessions: SessionInfo[] }>('/v1/account/sessions'),
       revokeSession: (id: string) => request<void>('DELETE', `/v1/account/sessions/${id}`),
       totpSetup: () => post<{ secret: string; uri: string }>('/v1/account/totp/setup'),

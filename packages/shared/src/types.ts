@@ -23,6 +23,38 @@ export interface Account {
   createdAt: string;
 }
 
+/** A started `crypwt login`: what the person opens, and what the CLI polls with. */
+export interface CliLoginStart {
+  /** Shown in the terminal and on the approval page, so the two can be compared. */
+  code: string;
+  pollSecret: string;
+  verifyUrl: string;
+  expiresAt: string;
+  intervalMs: number;
+}
+
+/** What the approval page shows about a waiting CLI login. */
+export interface CliLoginInfo {
+  code: string;
+  deviceName: string;
+  /** The CLI's one-time X25519 public key, to seal the account key to. */
+  publicKey: string;
+  ip: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export type CliLoginPoll =
+  | { status: 'pending' }
+  | { status: 'denied' }
+  | {
+      status: 'approved';
+      account: Account;
+      /** The CLI session token and the account key, each sealed to the CLI's public key. */
+      sealedToken: string;
+      sealedAccountKey: string;
+    };
+
 export interface AuthResponse {
   account: Account;
   /** Present for CLI logins only. Web sessions live in an HttpOnly cookie. */

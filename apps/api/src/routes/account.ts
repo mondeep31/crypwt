@@ -1,6 +1,7 @@
 import { generateTotpSecret, parseTotp, totpUri, verifyTotp } from '@crypwt/crypto';
 import {
   addPasskeyRequest,
+  cliLoginApproveRequest,
   changePasswordRequest,
   passkeyAssertionRequest,
   createTokenRequest,
@@ -20,7 +21,16 @@ import { randomBytes } from 'node:crypto';
 import type { AppEnv, Deps, UserRow } from '../context';
 import { schema } from '../db';
 import { audit } from '../lib/audit';
-import { badRequest, conflict, idParam, notFound, parseBody, unauthorized } from '../lib/http';
+import {
+  badRequest,
+  conflict,
+  forbidden,
+  idParam,
+  notFound,
+  parseBody,
+  unauthorized,
+} from '../lib/http';
+import { approveCliLogin, denyCliLogin, describeCliLogin } from '../services/cli-login';
 import {
   hashCredential,
   hashToken,
@@ -65,6 +75,32 @@ export function accountRoutes(deps: Deps) {
   const { db, config, limiter, unlocks } = deps;
   const app = new Hono<AppEnv>();
   app.use('*', requireSession(deps));
+
+  // Approving a `crypwt login`: only a dashboard session, which holds the unlocked key, can.
+  function dashboardOnly(via: string) {
+    if (via !== 'web') throw forbidden('approve CLI logins in the dashboard');
+  }
+
+  app.get('/cli-login/:code', async (c) => {
+    const { user, via } = c.get('auth');
+    dashboardOnly(via);
+    limiter.hit(`cli-login-lookup:${user.id}`, 30, 10 * 60_000);
+    return c.json(await describeCliLogin(deps, c.req.param('code')));
+  });
+
+  app.post('/cli-login/:code/approve', async (c) => {
+    const { user, via, ip } = c.get('auth');
+    dashboardOnly(via);
+    const body = await parseBody(c, cliLoginApproveRequest);
+    await approveCliLogin(deps, c.req.param('code'), user, body.sealedAccountKey, ip);
+    return c.body(null, 204);
+  });
+
+  app.post('/cli-login/:code/deny', async (c) => {
+    dashboardOnly(c.get('auth').via);
+    await denyCliLogin(deps, c.req.param('code'));
+    return c.body(null, 204);
+  });
 
   /** Sensitive changes re-check the password-derived key even inside a valid session. */
   async function reauthenticate(user: UserRow, authKey: string, ip: string): Promise<void> {

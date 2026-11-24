@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState, type FormEvent } from 'react';
 import { Button, ErrorText, Field, Input, Muted, RevealOnce } from '@/components/ui';
 import { api, errorMessage, useVault } from '@/lib/vault-context';
+import { takeReturnTo } from '@/lib/return-to';
 
 function RegisterForm() {
   const { state, register } = useVault();
@@ -34,7 +35,7 @@ function RegisterForm() {
   // Someone already signed in has no business here, but a fresh account must see its recovery key first.
   useEffect(() => {
     if (started) return;
-    if (state.status === 'unlocked') router.replace('/projects');
+    if (state.status === 'unlocked') router.replace(takeReturnTo());
     if (state.status === 'locked') router.replace('/unlock');
   }, [state.status, started, router]);
 
@@ -65,7 +66,7 @@ function RegisterForm() {
           value={recoveryKey}
           note="Shown once. It is the only way back in if you forget the master password."
         />
-        <Button variant="primary" className="w-full" onClick={() => router.replace('/projects')}>
+        <Button variant="primary" className="w-full" onClick={() => router.replace(takeReturnTo())}>
           I saved it
         </Button>
       </div>

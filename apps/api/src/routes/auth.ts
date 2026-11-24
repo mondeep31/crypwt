@@ -1,5 +1,7 @@
 import { DEFAULT_KDF_PARAMS } from '@crypwt/crypto';
 import {
+  cliLoginPollRequest,
+  cliLoginStartRequest,
   loginRequest,
   passkeyLoginRequest,
   preloginRequest,
@@ -19,6 +21,7 @@ import type { AppEnv, Deps, UserRow } from '../context';
 import type { Db, Tx } from '../db';
 import { schema } from '../db';
 import { audit } from '../lib/audit';
+import { pollCliLogin, startCliLogin } from '../services/cli-login';
 import { PERSONAL_ORG_NAME } from '../services/orgs';
 import { conflict, forbidden, HttpError, parseBody, unauthorized } from '../lib/http';
 import {
@@ -215,6 +218,19 @@ export function authRoutes(deps: Deps) {
     if (body.client === 'cli') response.token = token;
     else setSessionCookie(c, config, token);
     return c.json(response, 201);
+  });
+
+  // `crypwt login` approved in the dashboard; see services/cli-login.ts.
+  app.post('/cli-login', async (c) => {
+    limiter.hit(`cli-login:${c.get('ip')}`, 10, 10 * 60_000);
+    const body = await parseBody(c, cliLoginStartRequest);
+    return c.json(await startCliLogin(deps, { ...body, ip: c.get('ip') }), 201);
+  });
+
+  app.post('/cli-login/poll', async (c) => {
+    limiter.hit(`cli-login-poll:${c.get('ip')}`, 120, 60_000);
+    const body = await parseBody(c, cliLoginPollRequest);
+    return c.json(await pollCliLogin(deps, body.code, body.pollSecret));
   });
 
   app.post('/login', async (c) => {

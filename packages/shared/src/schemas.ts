@@ -104,6 +104,17 @@ export const recoverCompleteRequest = z.object({
   ...recoveryEnrollment,
 });
 export const rotateRecoveryKeyRequest = z.object({ authKey: key32Schema, ...recoveryEnrollment });
+/** `crypwt login` without a password: the CLI's one-time public key, to receive the account key. */
+export const cliLoginStartRequest = z.object({
+  publicKey: key32Schema,
+  deviceName: z.string().trim().min(1).max(64),
+});
+export const cliLoginPollRequest = z.object({
+  code: z.string().trim().max(16),
+  pollSecret: z.string().min(32).max(128),
+});
+/** The account key sealed to the CLI's public key, by a dashboard that has it unlocked. */
+export const cliLoginApproveRequest = z.object({ sealedAccountKey: wrappedKeySchema });
 export const updateAccountRequest = z.object({ confirmAgentShares: z.boolean() });
 export const totpEnableRequest = z.object({ code: totpCodeSchema });
 export const totpDisableRequest = z.object({
@@ -380,6 +391,9 @@ export const rotateProjectRequest = z.object({
 export type KdfParamsDto = z.infer<typeof kdfParamsSchema>;
 export type RegisterRequest = z.input<typeof registerRequest>;
 export type LoginRequest = z.input<typeof loginRequest>;
+export type CliLoginStartRequest = z.input<typeof cliLoginStartRequest>;
+export type CliLoginPollRequest = z.input<typeof cliLoginPollRequest>;
+export type CliLoginApproveRequest = z.input<typeof cliLoginApproveRequest>;
 export type ChangePasswordRequest = z.infer<typeof changePasswordRequest>;
 export type RecoverCompleteRequest = z.infer<typeof recoverCompleteRequest>;
 export type RotateRecoveryKeyRequest = z.infer<typeof rotateRecoveryKeyRequest>;
@@ -397,3 +411,9 @@ export type PasskeyRegistrationJSON = z.input<typeof passkeyRegistrationSchema>;
 export type PasskeyAssertionJSON = z.input<typeof passkeyAssertionSchema>;
 export type AddPasskeyRequest = z.input<typeof addPasskeyRequest>;
 export type CreateShareRequest = z.infer<typeof createShareRequest>;
+
+/** Associated data for what a browser-approved CLI login seals to the CLI's key. */
+export const CLI_LOGIN_CONTEXT = {
+  token: 'crypwt:cli-login:token',
+  accountKey: 'crypwt:cli-login:account-key',
+} as const;
