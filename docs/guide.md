@@ -408,6 +408,7 @@ crypwt org webhook rm 3f2a9c1e
 # secrets
 crypwt secret set db-root
 crypwt secret get db-root -f password
+crypwt secret info db-root                        # type, versions, who updated it; never a value
 crypwt secret set db-root --tag prod              # repeatable; replaces the secret's tags
 crypwt secret list --tag prod                     # also: -T (show tags), --starred
 crypwt secret star db-root                        # unstar to undo; stars are just for you
@@ -456,7 +457,25 @@ Run `crypwt` with no arguments in a terminal to open a shell that stays open bet
 - Questions such as the master password appear in the input box; hidden answers show as dots.
 - Up and down recall earlier lines when the list is closed. Ctrl+C clears the line, or leaves on an empty one. `/clear` clears the screen and `/exit` leaves.
 
-The shell does not change how unlocking works: like any command, it uses the key kept by `crypwt unlock` or `crypwt login` until `/lock`. `crypwt run` and reading standard input (`--stdin`, `env push -`) need the terminal, so use them outside the shell. With arguments, or when input or output is not a terminal, `crypwt` behaves as before, so scripts are unaffected.
+The shell keeps the account key for as long as it is open, so one Touch ID (or one master password) covers every command in it. `/lock` and leaving the shell forget it. `crypwt run` and reading standard input (`--stdin`, `env push -`) need the terminal, so use them outside the shell. With arguments, or when input or output is not a terminal, `crypwt` behaves as before, so scripts are unaffected.
+
+### Unlocking and agents on your machine
+
+Secret values can only be decrypted with your account key. The CLI never stores that key where another program can use it.
+
+- **Mac with Touch ID.** `crypwt login` (or `crypwt unlock`) asks for the master password once. From then on, every command that needs the key shows a Touch ID sheet saying what it is about to do, such as `crypwt: show "db-root"` or `crypwt: run npm start with your env`. Your Mac password works in place of a fingerprint. What is stored in the keychain is the key sealed to a Secure Enclave key: the enclave key never leaves the chip and only works after Touch ID, so a program that reads the keychain gets nothing it can use.
+- **Without Touch ID** (Linux, Windows, older Macs): the key is not stored. Each command that needs it asks for the master password, and the interactive shell asks once per session.
+- **Scripts and CI**: `CRYPWT_PASSWORD` unlocks for that one process and nothing is remembered.
+- `crypwt lock` forgets the key on this machine. `crypwt whoami` shows how the key is kept (`key` row).
+- Keys stored in plain form by an earlier version are sealed behind Touch ID, or deleted, the first time a command needs them.
+- `crypwt unlock --remember-insecurely` stores the key in plain form so nothing asks, as earlier versions did. Any program running as you can then read every secret you have access to. `crypwt unlock --secure` stops it.
+
+What an agent on your machine (Claude Code, Codex, a script) can do without you:
+
+- Run commands that need no key: `secret list`, `secret info`, `secret history`, `project list`, `project members`, `org members`, audit logs, sharing through MCP. These show labels, types, versions, update times and who made changes. Field names, notes, tags and values are encrypted, so it sees none of them.
+- Anything that needs the key, including `crypwt run`, writing a secret, `env pull`, `export` and share links, shows a Touch ID sheet that only you can approve. With no terminal attached, the command still asks through Touch ID. It does not fail open.
+
+Approve only sheets you started yourself. The text on the sheet comes from the program that asks, so a misleading sheet is possible. Once you approve `crypwt run`, the program it starts has the values in its environment and can print them. Don't put `CRYPWT_PASSWORD` in your shell profile: every program you start would inherit it. And this cannot protect you from a program that has replaced your installed `crypwt`.
 
 ## MCP for agents
 

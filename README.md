@@ -65,7 +65,7 @@ crypwt token create my-agent                  # for MCP
 crypwt admin users                            # instance admin: list, disable, enable, delete accounts
 ```
 
-`crypwt --help` lists everything. The session and the unlocked key live in the OS keychain; `crypwt lock` drops the key. For unattended use set `CRYPWT_PASSWORD`, and `CRYPWT_CREDENTIAL_STORE=file` where no keychain exists.
+`crypwt --help` lists everything. The session lives in the OS keychain. The account key is stored only sealed behind Touch ID (macOS), so each command that decrypts asks for your fingerprint and other programs on the machine, agents included, cannot read values; elsewhere the master password is asked. `crypwt lock` drops the key. See [Unlocking and agents on your machine](docs/guide.md#unlocking-and-agents-on-your-machine). For unattended use set `CRYPWT_PASSWORD`, and `CRYPWT_CREDENTIAL_STORE=file` where no keychain exists.
 
 Secret types: `login`, `env`, `ssh_key`, `totp`, `api_key`, `note`, `custom`. Any other type id is accepted as free-form fields. SSH private keys (OpenSSH, PKCS#8, PKCS#1, SEC1) are validated before they are encrypted; the dashboard and CLI show the algorithm and the same `SHA256:` fingerprint as `ssh-keygen -l`. See [SSH keys](docs/guide.md#ssh-keys).
 
