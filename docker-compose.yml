@@ -63,6 +63,9 @@ services:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
+      args:
+        # The CLI served at /install.sh talks to this origin.
+        CRYPWT_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
     restart: unless-stopped
     depends_on:
       api:

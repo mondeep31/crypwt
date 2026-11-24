@@ -14,11 +14,20 @@ COPY packages packages
 COPY apps/web apps/web
 RUN npm run build -w @crypwt/web
 
+# The CLI, served from this site: /install.sh and /cli/crypwt.tgz. It defaults to this
+# server's API, so `crypwt login` needs no --url.
+ARG CRYPWT_ORIGIN=http://localhost:3000
+COPY apps/cli apps/cli
+RUN CRYPWT_DEFAULT_API_URL="${CRYPWT_ORIGIN}/api" npm run build -w crypwt \
+ && node apps/cli/scripts/pack.mjs apps/web/public/cli \
+ && sed "s|__ORIGIN__|${CRYPWT_ORIGIN}|g" apps/cli/scripts/install.sh > apps/web/public/install.sh
+
 FROM node:24-alpine
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
 WORKDIR /repo
 COPY --from=build /repo/apps/web/.next/standalone ./
 COPY --from=build /repo/apps/web/.next/static ./apps/web/.next/static
+COPY --from=build /repo/apps/web/public ./apps/web/public
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=3s --start-period=20s \

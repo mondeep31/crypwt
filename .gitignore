@@ -12,3 +12,8 @@ coverage/
 
 # Claude Code worktrees and local state
 .claude/
+
+# Built CLI served by the dashboard (made in the web image)
+apps/web/public/cli/
+apps/web/public/install.sh
+apps/cli/release/
