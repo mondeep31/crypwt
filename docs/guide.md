@@ -368,6 +368,33 @@ Audit actions: `admin.user_disable`, `admin.user_enable`, `admin.user_delete`, `
 
 ## CLI
 
+Install from your server, then log in by approving in the browser:
+
+```sh
+curl -fsSL https://vault.example.com/install.sh | sh
+crypwt login
+```
+
+### Logging in
+
+`crypwt login` prints a link and a code such as `BCDF-2345`, and opens the link in your browser. On that page, log in or unlock if asked, check that the code matches your terminal, and choose **Approve**.
+
+How the key gets to the CLI:
+
+1. The CLI makes a one-time key pair and sends only the public key to the server.
+2. Your unlocked dashboard encrypts the account key to that public key.
+3. The server creates a CLI session and encrypts its token to the same public key.
+4. The CLI picks both up and decrypts them.
+
+The server only ever holds ciphertext. A request waits for 10 minutes, is answered once, and then is deleted. Approvals are recorded in the audit log as `account.login` with the device name.
+
+Approve only a request you just started yourself. Anyone who gets you to approve their code gets your vault key.
+
+- `--no-browser` prints the link without opening a browser, for SSH sessions. Open it on any device where you're signed in to the dashboard.
+- `--password`, or `--email`, logs in with the master password instead. `CRYPWT_PASSWORD` does the same for scripts.
+
+After login, the key is sealed behind Touch ID where the Mac has one; see [Unlocking and agents on your machine](#unlocking-and-agents-on-your-machine).
+
 ```sh
 crypwt register --url https://vault.example.com/api
 crypwt login

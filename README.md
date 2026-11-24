@@ -41,12 +41,19 @@ Only the dashboard port is published. The API is served under `/api` and the MCP
 
 ## CLI
 
-```sh
-npm ci && npm run build -w crypwt
-npm link -w crypwt          # or: node apps/cli/dist/index.js
+Install it from the server you use (Node.js 22 or newer):
 
-crypwt register --url https://vault.example.com/api
+```sh
+curl -fsSL https://crypwt.com/install.sh | sh
 crypwt login
+```
+
+`crypwt login` opens the dashboard in your browser. Check that the code there matches the one in your terminal and approve. If the dashboard is locked, it asks you to unlock it first. The dashboard hands the CLI your vault key encrypted to a one-time key the CLI made, so you never type the master password in the terminal and the server only passes ciphertext along. `crypwt login --password` logs in with the master password instead, and `--no-browser` only prints the link (for SSH sessions).
+
+A self-hosted server serves its own copy at `https://<your server>/install.sh`, set up to use that server. From a checkout: `npm ci && npm run build -w crypwt && npm link -w crypwt`, then `crypwt login --url https://vault.example.com/api`.
+
+```sh
+crypwt register --url https://vault.example.com/api   # or register in the dashboard
 
 crypwt org create acme                        # create and select an organization
 crypwt org add dev@example.com --role member
