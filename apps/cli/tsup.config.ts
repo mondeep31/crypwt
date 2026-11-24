@@ -1,4 +1,21 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
 import { defineConfig } from 'tsup';
+
+/** The Secure Enclave helper behind Touch ID unlock; macOS only. */
+function buildEnclaveHelper(): void {
+  if (process.platform !== 'darwin') return;
+  mkdirSync('dist/native', { recursive: true });
+  try {
+    execFileSync(
+      'swiftc',
+      ['-O', 'native/macos/crypwt-enclave.swift', '-o', 'dist/native/crypwt-enclave'],
+      { stdio: 'inherit' },
+    );
+  } catch {
+    console.warn('warning: could not build crypwt-enclave; Touch ID unlock will be unavailable');
+  }
+}
 
 export default defineConfig({
   entry: ['src/index.ts'],
@@ -8,4 +25,5 @@ export default defineConfig({
   clean: true,
   banner: { js: '#!/usr/bin/env node' },
   noExternal: [/^@crypwt\//],
+  onSuccess: async () => buildEnclaveHelper(),
 });

@@ -13,7 +13,8 @@
   "scripts": {
     "dev": "tsx src/index.ts",
     "build": "tsup",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:native": "mkdir -p dist/native && swiftc -O native/macos/crypwt-enclave.swift -o dist/native/crypwt-enclave"
   },
   "dependencies": {
     "@crypwt/crypto": "*",
