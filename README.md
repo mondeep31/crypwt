@@ -37,7 +37,7 @@ docker compose up -d --build
 
 Open `WEB_ORIGIN` (default `http://localhost:3000`). The first account created becomes the instance admin; after that, registration needs an invite. Admins can disable and delete accounts from the **Instance admin** page or `crypwt admin`; see [Instance administration](docs/guide.md#instance-administration).
 
-Only the dashboard port is published. The API is served under `/api` and the MCP endpoint at `/api/mcp`, so one origin covers everything. For anything beyond localhost, put a TLS-terminating proxy (Caddy, nginx, Traefik) in front, set `WEB_ORIGIN` to the `https://` URL and `TRUST_PROXY=2`.
+Only the dashboard port is published. The API is served under `/api` and the MCP endpoint at `/api/mcp`, so one origin covers everything. For anything beyond localhost, put a TLS-terminating proxy (Caddy, nginx, Traefik) in front, set `WEB_ORIGIN` to the `https://` URL and `TRUST_PROXY=2`. [Deploying crypwt](docs/deploy.md) walks through a production setup: nginx, a Cloudflare tunnel, and deploys from CI. That's how https://crypwt.com runs.
 
 ## CLI
 
@@ -129,6 +129,7 @@ Known limits, stated plainly:
 - `APP_ENCRYPTION_KEY` protects account 2FA seeds. If it is lost, affected users sign in with a recovery code and re-enrol.
 - Optional `SMTP_URL` emails invite links; without it the person sharing is shown the link to pass on. It is also needed for email notifications to project watchers; without it they are not sent.
 - Org webhooks only reach public `https` URLs. Set `WEBHOOK_ALLOW_PRIVATE=true` to allow internal targets. See [Notifications and webhooks](docs/guide.md#notifications-and-webhooks).
+- The dashboard serves the CLI at `/install.sh` and `/cli/crypwt.tgz`, built for `WEB_ORIGIN`; every deploy refreshes them. People update by running the install line again.
 - Migrations run automatically when the API starts. Upgrading from a version without organizations creates a personal org for each project owner and moves their projects into it; see [the guide](docs/guide.md#upgrading-from-a-version-without-organizations).
 
 ## Development
@@ -152,3 +153,5 @@ npm test && npm run typecheck && npm run lint
 | `apps/cli`        | `crypwt` command.                                                   |
 
 API tests run against an in-process Postgres (PGlite), and an in-memory stand-in for Redis, so `npm test` needs neither.
+
+CI (`.github/workflows/ci.yml`) runs lint, typecheck, tests and build on every pull request and every push to `main`, on a self-hosted runner. Pushes to `main` that pass are deployed; see [Deploying crypwt](docs/deploy.md#4-ci-and-deploys).

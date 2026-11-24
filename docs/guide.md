@@ -482,7 +482,13 @@ Run `crypwt` with no arguments in a terminal to open a shell that stays open bet
 - After a command, the list offers its arguments: secret labels for `/secret get`, project names for `/project use` and `-p`, org names for `/org use`, webhook ids for `/org webhook`, and the command's options after a `-`. Labels and names are fetched from the server when needed; values never are.
 - The line under the input shows the account, the selected org and project, whether the vault is unlocked, and the server.
 - Questions such as the master password appear in the input box; hidden answers show as dots.
-- Up and down recall earlier lines when the list is closed. Ctrl+C clears the line, or leaves on an empty one. `/clear` clears the screen and `/exit` leaves.
+- Up and down recall earlier lines when the list is closed. `/clear` clears the screen.
+- Leaving the shell:
+  - On an empty line, one Ctrl+C or Ctrl+D leaves.
+  - With text on the line, the first Ctrl+C clears it and shows _press ctrl+c again to exit_. A second press leaves. Typing anything in between cancels that.
+  - While a command runs, Ctrl+C also needs two presses.
+  - While a question waits for an answer, such as the master password, Ctrl+C cancels the question.
+  - `/exit` also leaves.
 
 The shell keeps the account key for as long as it is open, so one Touch ID (or one master password) covers every command in it. `/lock` and leaving the shell forget it. `crypwt run` and reading standard input (`--stdin`, `env push -`) need the terminal, so use them outside the shell. With arguments, or when input or output is not a terminal, `crypwt` behaves as before, so scripts are unaffected.
 
