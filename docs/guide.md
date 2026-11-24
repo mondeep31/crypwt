@@ -398,6 +398,7 @@ After login, the key is sealed behind Touch ID where the Mac has one; see [Unloc
 ```sh
 crypwt register --url https://vault.example.com/api
 crypwt login
+crypwt update                                  # newest CLI from the server; --check to only look
 
 # organizations
 crypwt org create acme            # create and select
@@ -472,6 +473,27 @@ crypwt admin delete dev@example.com
 ```
 
 `CRYPWT_ORG` and `CRYPWT_PROJECT` select an org or project for one command. `CRYPWT_EXPORT_PASSWORD` supplies the export password for unattended `import` and `export`. `-p <project>` does the same for project commands. `crypwt --help` lists everything.
+
+### Updating the CLI
+
+```sh
+crypwt update           # install the newest CLI from your server
+crypwt update --check   # only say whether there is one
+crypwt --version
+```
+
+Versions look like `0.1.45`. The first two parts come from `apps/cli/package.json`. The last part counts the commits that changed the CLI or the code bundled into it (`apps/cli`, `packages/crypto`, `packages/shared`). Every such change gets a higher version, with no manual bumping. Changes to the dashboard or the API alone keep the CLI's version.
+
+Each deploy builds the CLI for that server and publishes:
+
+- `/cli/crypwt.tgz`, the package itself;
+- `/cli/version.txt`, its version.
+
+`crypwt update` compares `version.txt` with its own version and, when the server's is newer, runs `npm install -g` on the tarball. Use `--force` to reinstall anyway.
+
+At most once a day, a command run in a terminal checks `version.txt` and prints a one-line notice on stderr when a newer CLI exists. It waits no more than 1.5 seconds and stays silent when offline. Scripts and pipes never get the notice, and `CRYPWT_NO_UPDATE_CHECK=1` turns it off.
+
+To raise the first two parts, for example to `0.2`, change `version` in `apps/cli/package.json`. The commit count continues from where it is, so new versions still sort higher.
 
 ### Interactive shell
 

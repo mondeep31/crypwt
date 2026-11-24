@@ -48,6 +48,8 @@ curl -fsSL https://crypwt.com/install.sh | sh
 crypwt login
 ```
 
+`crypwt update` installs a newer version from the same server, and the CLI mentions it once a day when one exists.
+
 `crypwt login` opens the dashboard in your browser. Check that the code there matches the one in your terminal and approve. If the dashboard is locked, it asks you to unlock it first. The dashboard hands the CLI your vault key encrypted to a one-time key the CLI made, so you never type the master password in the terminal and the server only passes ciphertext along. `crypwt login --password` logs in with the master password instead, and `--no-browser` only prints the link (for SSH sessions).
 
 A self-hosted server serves its own copy at `https://<your server>/install.sh`, set up to use that server. From a checkout: `npm ci && npm run build -w crypwt && npm link -w crypwt`, then `crypwt login --url https://vault.example.com/api`.
@@ -129,7 +131,7 @@ Known limits, stated plainly:
 - `APP_ENCRYPTION_KEY` protects account 2FA seeds. If it is lost, affected users sign in with a recovery code and re-enrol.
 - Optional `SMTP_URL` emails invite links; without it the person sharing is shown the link to pass on. It is also needed for email notifications to project watchers; without it they are not sent.
 - Org webhooks only reach public `https` URLs. Set `WEBHOOK_ALLOW_PRIVATE=true` to allow internal targets. See [Notifications and webhooks](docs/guide.md#notifications-and-webhooks).
-- The dashboard serves the CLI at `/install.sh` and `/cli/crypwt.tgz`, built for `WEB_ORIGIN`; every deploy refreshes them. People update by running the install line again.
+- The dashboard serves the CLI at `/install.sh` and `/cli/crypwt.tgz`, built for `WEB_ORIGIN`, and its version at `/cli/version.txt`. Every deploy refreshes them. `crypwt update` installs the newer CLI; see [Updating the CLI](docs/guide.md#updating-the-cli).
 - Migrations run automatically when the API starts. Upgrading from a version without organizations creates a personal org for each project owner and moves their projects into it; see [the guide](docs/guide.md#upgrading-from-a-version-without-organizations).
 
 ## Development

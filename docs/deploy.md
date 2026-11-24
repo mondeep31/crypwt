@@ -113,6 +113,7 @@ cloudflared tunnel info crypwt      # should list connections
 | `check`  | pushes to `main`, pull requests, manual runs                | `npm ci`, `lint`, `typecheck`, `test`, `build` on Node 24. Tests need no database.                      |
 | `deploy` | after `check` passes on `main` (push or manual run on main) | Builds the images, restarts the stack with `--wait`, checks `/api/health` through nginx, prunes images. |
 
+- The deploy computes the CLI version from git history (`node apps/cli/scripts/version.mjs`) and passes it to the web image as `CRYPWT_VERSION`. It only succeeds once `/cli/version.txt` reports that version. A manual `docker compose build` without it falls back to the version in `apps/cli/package.json`.
 - A newer push cancels a `check` run in progress. Deploys run one at a time and are never cancelled halfway.
 - Pull requests from forks never run on the self-hosted runner.
 - To use another runner, register it for the repository with your own label and change `runs-on` in both jobs. The runner's user needs to be in the `docker` group.
