@@ -33,12 +33,34 @@ export interface TestUser {
   vault: Vault;
 }
 
+/**
+ * Booting PGlite and running every migration costs about half a second, so each test file
+ * (each worker) does it once and later harnesses start from emptied tables instead.
+ * So only one harness may be in use at a time within a file: creating one empties the database.
+ */
+let shared: Promise<{ pg: PGlite; truncate: string }> | undefined;
+
+async function migratedDatabase(): Promise<PGlite> {
+  shared ??= (async () => {
+    const pg = new PGlite();
+    await migrate(drizzle(pg, { schema }), {
+      migrationsFolder: fileURLToPath(new URL('../drizzle', import.meta.url)),
+    });
+    const { rows } = await pg.query<{ tables: string }>(
+      `select string_agg(format('%I.%I', schemaname, tablename), ', ') as tables
+         from pg_tables where schemaname = 'public'`,
+    );
+    return { pg, truncate: `truncate ${rows[0]!.tables} restart identity cascade` };
+  })();
+  const { pg, truncate } = await shared;
+  // Every harness starts from an empty, fully migrated database, as if freshly created.
+  await pg.exec(truncate);
+  return pg;
+}
+
 export async function createHarness(overrides: Partial<Config> = {}, limiter?: RateLimiter) {
-  const pg = new PGlite();
+  const pg = await migratedDatabase();
   const db = drizzle(pg, { schema }) as unknown as Db;
-  await migrate(drizzle(pg, { schema }), {
-    migrationsFolder: fileURLToPath(new URL('../drizzle', import.meta.url)),
-  });
 
   const sentInvites: { to: string; url: string }[] = [];
   const sentNotifications: { to: string; subject: string; text: string }[] = [];
@@ -158,7 +180,7 @@ export async function createHarness(overrides: Partial<Config> = {}, limiter?: R
     },
     close: async () => {
       activeLimiter.stop();
-      await pg.close();
+      // The database stays open for the next harness in this file; it goes with the worker.
     },
   };
 }
