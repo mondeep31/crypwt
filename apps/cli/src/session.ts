@@ -9,6 +9,7 @@ import {
   type Project,
   type SecretMeta,
 } from '@crypwt/shared';
+import { VERSION } from './version';
 import { enclaveAvailable, openSealedKey, sealAccountKey, UnusableSealedKeyError } from './keyseal';
 import { CliError, confirm, info, interactive, masterPassword } from './prompt';
 import { credentials, readConfig, writeConfig, type CredentialStore } from './store';
@@ -36,7 +37,7 @@ export function apiUrl(override?: string): string {
 }
 
 export function client(url: string, token?: string): ApiClient {
-  return createApiClient({ baseUrl: url, token: () => token, userAgent: 'crypwt-cli/0.1.0' });
+  return createApiClient({ baseUrl: url, token: () => token, userAgent: `crypwt-cli/${VERSION}` });
 }
 
 /**

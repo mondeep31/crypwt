@@ -7,8 +7,10 @@ import { registerOrgCommands } from './commands/orgs';
 import { registerProjectCommands } from './commands/projects';
 import { registerSecretCommands } from './commands/secrets';
 import { registerTransferCommands } from './commands/transfer';
+import { registerUpdateCommand } from './commands/update';
+import { VERSION } from './version';
 
-export const VERSION = '0.1.0';
+export { VERSION };
 
 /**
  * The full command tree. Commander keeps parse state on the instances, so the interactive
@@ -33,6 +35,7 @@ export function createProgram(): Command {
   registerSecretCommands(program);
   registerHealthCommands(program);
   registerTransferCommands(program);
+  registerUpdateCommand(program);
   registerNotificationCommands(program);
   registerAdminCommands(program);
 

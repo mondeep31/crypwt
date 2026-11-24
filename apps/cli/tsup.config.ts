@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { defineConfig } from 'tsup';
+import { cliVersion } from './scripts/version.mjs';
 
 /** The Secure Enclave helper behind Touch ID unlock; macOS only. */
 function buildEnclaveHelper(): void {
@@ -26,6 +27,7 @@ export default defineConfig({
   banner: { js: '#!/usr/bin/env node' },
   noExternal: [/^@crypwt\//],
   define: {
+    __CRYPWT_VERSION__: JSON.stringify(cliVersion()),
     __CRYPWT_DEFAULT_API_URL__: JSON.stringify(process.env.CRYPWT_DEFAULT_API_URL ?? ''),
   },
   onSuccess: async () => buildEnclaveHelper(),

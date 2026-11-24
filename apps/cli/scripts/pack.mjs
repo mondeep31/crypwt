@@ -17,10 +17,13 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cliVersion } from './version.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const out = resolve(process.argv[2] ?? join(root, 'release'));
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+// Must match the version built into dist/ (same source, same environment).
+const version = cliVersion();
 
 const stage = mkdtempSync(join(tmpdir(), 'crypwt-pack-'));
 try {
@@ -37,7 +40,7 @@ try {
   );
   const published = {
     name: pkg.name,
-    version: pkg.version,
+    version,
     description: pkg.description,
     type: 'module',
     bin: pkg.bin,
@@ -54,7 +57,7 @@ try {
     encoding: 'utf8',
   }).trim();
   renameSync(join(out, name), join(out, 'crypwt.tgz'));
-  writeFileSync(join(out, 'version.txt'), `${pkg.version}\n`);
+  writeFileSync(join(out, 'version.txt'), `${version}\n`);
   console.log(`packed ${join(out, 'crypwt.tgz')}`);
 } finally {
   rmSync(stage, { recursive: true, force: true });
