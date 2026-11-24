@@ -49,7 +49,7 @@ function StatusLine({ status }: { status: Status | null }) {
   return (
     <Text dimColor>
       {status.loggedIn ? (status.email ?? 'logged in') : 'not logged in'} · {where} ·{' '}
-      {status.unlocked ? 'unlocked' : 'locked'} · {status.server}
+      {status.unlocked ? 'unlocked' : status.sealed ? 'touch id' : 'locked'} · {status.server}
     </Text>
   );
 }

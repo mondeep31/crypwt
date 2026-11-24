@@ -19,7 +19,7 @@ export function registerHealthCommands(program: Command): void {
     .option('-p, --project <name>', 'check this project instead of the selected one')
     .option('-a, --all', 'check every project you can read, in every organization')
     .action(async (options: { project?: string; all?: boolean }) => {
-      const vault = await openVault();
+      const vault = await openVault('check password health');
       const { api } = vault;
       const { orgs } = await api.orgs.list();
       const projects: Project[] = options.all

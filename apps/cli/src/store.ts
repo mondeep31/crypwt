@@ -7,6 +7,8 @@ export interface Config {
   email?: string;
   org?: { id: string; name: string };
   project?: { id: string; name: string };
+  /** The account key is kept in plain form, readable by any process running as you. */
+  insecureKeyStore?: boolean;
 }
 
 export function configDir(): string {
@@ -37,9 +39,9 @@ export function writeConfig(config: Config): void {
   });
 }
 
-export type CredentialName = 'token' | 'account-key';
+export type CredentialName = 'token' | 'account-key' | 'sealed-account-key';
 
-interface CredentialStore {
+export interface CredentialStore {
   get(name: CredentialName): string | null;
   set(name: CredentialName, value: string): void;
   delete(name: CredentialName): void;

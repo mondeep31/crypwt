@@ -1,15 +1,17 @@
-import { fromBase64Url, toBase64Url } from '@crypwt/crypto';
+import { fromBase64Url, toBase64Url, wipe } from '@crypwt/crypto';
 import {
   ApiError,
   createApiClient,
   Vault,
+  type Account,
   type ApiClient,
   type Org,
   type Project,
   type SecretMeta,
 } from '@crypwt/shared';
+import { enclaveAvailable, openSealedKey, sealAccountKey, UnusableSealedKeyError } from './keyseal';
 import { CliError, confirm, info, interactive, masterPassword } from './prompt';
-import { credentials, readConfig, writeConfig } from './store';
+import { credentials, readConfig, writeConfig, type CredentialStore } from './store';
 
 export const DEFAULT_API_URL = 'http://localhost:3000/api';
 
@@ -32,20 +34,87 @@ export function client(url: string, token?: string): ApiClient {
   return createApiClient({ baseUrl: url, token: () => token, userAgent: 'crypwt-cli/0.1.0' });
 }
 
+/**
+ * The account key while this process runs: one command, or a whole interactive shell.
+ * It never reaches disk in plain form unless the user opted in with --remember-insecurely.
+ */
+let unlockedKey: Uint8Array | null = null;
+
+/** Drops the key held in memory (lock, logout, leaving the shell). */
+export function forgetUnlockedKey(): void {
+  if (unlockedKey) wipe(unlockedKey);
+  unlockedKey = null;
+}
+
+/** Whether this process holds the key, so nothing will ask for it. */
+export function isKeyHeld(): boolean {
+  return unlockedKey !== null;
+}
+
+let shellSession = false;
+
+/** The interactive shell keeps the key for its whole session; one Touch ID covers it. */
+export function startShellSession(): void {
+  shellSession = true;
+}
+
+export function endShellSession(): void {
+  shellSession = false;
+  forgetUnlockedKey();
+}
+
+/**
+ * Keeps the account key for later commands: sealed behind Touch ID where the Mac has a
+ * Secure Enclave, in plain form only if the user asked for that, otherwise not at all.
+ */
+async function rememberAccountKey(store: CredentialStore, accountKey: Uint8Array): Promise<void> {
+  unlockedKey = new Uint8Array(accountKey);
+  if (readConfig().insecureKeyStore) {
+    store.set('account-key', toBase64Url(accountKey));
+    store.delete('sealed-account-key');
+    return;
+  }
+  store.delete('account-key');
+  if (await enclaveAvailable()) store.set('sealed-account-key', await sealAccountKey(accountKey));
+}
+
 export async function saveSession(url: string, email: string, token: string, vault: Vault) {
   const store = await credentials(url);
   store.set('token', token);
-  store.set('account-key', toBase64Url(vault.exportAccountKey()));
   const previous = readConfig();
   // The selected project belongs to the previous account or server.
   const sameAccount = previous.apiUrl === url && previous.email === email;
-  writeConfig({ apiUrl: url, email, project: sameAccount ? previous.project : undefined });
+  writeConfig({
+    apiUrl: url,
+    email,
+    project: sameAccount ? previous.project : undefined,
+    insecureKeyStore: sameAccount ? previous.insecureKeyStore : undefined,
+  });
+  await rememberAccountKey(store, vault.exportAccountKey());
+}
+
+/** Stores the key in plain form (today's behaviour before Touch ID), or stops doing so. */
+export async function setInsecureKeyStore(url: string, enabled: boolean, vault: Vault) {
+  writeConfig({ ...readConfig(), insecureKeyStore: enabled || undefined });
+  await rememberAccountKey(await credentials(url), vault.exportAccountKey());
 }
 
 export async function clearSession(url: string, keepToken = false) {
   const store = await credentials(url);
   store.delete('account-key');
+  store.delete('sealed-account-key');
+  forgetUnlockedKey();
   if (!keepToken) store.delete('token');
+}
+
+export type KeyState = 'touch-id' | 'insecure' | 'shell' | 'locked';
+
+/** How a command would get the key right now. No prompt, no network. */
+export function keyState(store: CredentialStore): KeyState {
+  if (store.get('sealed-account-key')) return 'touch-id';
+  if (store.get('account-key') && readConfig().insecureKeyStore) return 'insecure';
+  if (shellSession && unlockedKey) return 'shell';
+  return 'locked';
 }
 
 async function runMaintenance(vault: Vault): Promise<void> {
@@ -90,43 +159,93 @@ async function ensurePersonalVault(vault: Vault): Promise<void> {
   }
 }
 
-async function open(needKey: boolean): Promise<{ api: ApiClient; url: string; vault?: Vault }> {
+/**
+ * Gets the account key, asking as little as possible: the key already held by this process,
+ * then Touch ID for the sealed key, then the master password.
+ */
+export async function accountKeyFor(
+  store: CredentialStore,
+  account: Account,
+  api: ApiClient,
+  reason: string,
+): Promise<Uint8Array> {
+  if (unlockedKey) return unlockedKey;
+
+  const plain = store.get('account-key');
+  if (plain) {
+    const key = fromBase64Url(plain);
+    if (readConfig().insecureKeyStore) {
+      unlockedKey = key;
+      return key;
+    }
+    // A plain key from before Touch ID unlock: seal it, or drop it where that is impossible.
+    await rememberAccountKey(store, key);
+    info(
+      store.get('sealed-account-key')
+        ? 'Moved the stored key behind Touch ID; reading a secret now asks for your fingerprint.'
+        : 'Removed the stored key; commands that read secrets now ask for the master password.',
+    );
+    if (unlockedKey) return unlockedKey;
+  }
+
+  const sealed = store.get('sealed-account-key');
+  if (sealed && (await enclaveAvailable())) {
+    try {
+      unlockedKey = await openSealedKey(sealed, reason);
+      return unlockedKey;
+    } catch (error) {
+      if (!(error instanceof UnusableSealedKeyError)) throw error;
+      // Copied from another Mac, or the enclave key is gone: start again from the password.
+      store.delete('sealed-account-key');
+      info(`${error.message}; asking for the master password instead.`);
+    }
+  }
+
+  const vault = await Vault.unlock(api, account, await masterPassword());
+  const key = vault.exportAccountKey();
+  if (process.env.CRYPWT_PASSWORD) {
+    // Unattended use: nothing is remembered beyond this process.
+    unlockedKey = key;
+  } else {
+    await rememberAccountKey(store, key);
+  }
+  return unlockedKey ?? key;
+}
+
+async function open(
+  reason: string | null,
+): Promise<{ api: ApiClient; url: string; vault?: Vault }> {
   const url = apiUrl();
   const store = await credentials(url);
   const token = store.get('token');
   if (!token) throw new CliError('not logged in, run: crypwt login');
   const api = client(url, token);
-
-  const stored = store.get('account-key');
-  if (!stored && !needKey) return { api, url };
+  // Commands that touch no value never prompt; background duties wait for one that does.
+  if (reason === null && !unlockedKey) return { api, url };
 
   const account = await api.account.get();
-  let vault: Vault;
-  if (stored) {
-    vault = Vault.fromAccountKey(api, account, fromBase64Url(stored));
-  } else {
-    vault = await Vault.unlock(api, account, await masterPassword());
-    store.set('account-key', toBase64Url(vault.exportAccountKey()));
-  }
+  const key = await accountKeyFor(store, account, api, reason ?? 'unlock your vault');
+  const vault = Vault.fromAccountKey(api, account, key);
   await runMaintenance(vault);
   await ensurePersonalVault(vault);
   return { api, url, vault };
 }
 
 /**
- * An authenticated client for commands that touch no secret value.
- * While the vault is unlocked it still performs the background duties below.
+ * An authenticated client for commands that touch no secret value. It never asks for
+ * Touch ID or the password; when the key is already held it still does the background duties.
  */
 export async function openApi(): Promise<{ api: ApiClient; url: string }> {
-  return open(false);
+  return open(null);
 }
 
 /**
- * An unlocked vault. Opening one performs the client's background duties:
- * handing keys to newly shared members and rotating keys after a removal.
+ * An unlocked vault. `reason` is shown on the Touch ID sheet, e.g. `show "prod-db"`.
+ * Opening one performs the client's background duties: handing keys to newly shared
+ * members and rotating keys after a removal.
  */
-export async function openVault(): Promise<Vault> {
-  return (await open(true)).vault!;
+export async function openVault(reason = 'unlock your vault'): Promise<Vault> {
+  return (await open(reason)).vault!;
 }
 
 export async function findOrg(api: ApiClient, reference?: string): Promise<Org> {
