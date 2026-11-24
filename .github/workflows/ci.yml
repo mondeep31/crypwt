@@ -36,3 +36,33 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  # Builds and restarts https://crypwt.com on the self-hosted runner after main passes.
+  # Settings live on the runner in /opt/crypwt (.env and compose.override.yml), never in git.
+  deploy:
+    needs: check
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: [self-hosted, agent-comp]
+    timeout-minutes: 30
+    # One deploy at a time, and a running one is never cancelled halfway.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    env:
+      COMPOSE: docker compose -p crypwt --env-file /opt/crypwt/.env -f docker-compose.yml -f /opt/crypwt/compose.override.yml
+    steps:
+      - uses: actions/checkout@v7
+      - run: $COMPOSE build --pull
+      - run: $COMPOSE up -d --remove-orphans --wait --wait-timeout 300
+      - name: Check the site answers through nginx
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS -H 'Host: crypwt.com' http://127.0.0.1/api/health; then exit 0; fi
+            sleep 2
+          done
+          $COMPOSE ps
+          $COMPOSE logs --tail 50 api web
+          exit 1
+      - name: Remove old images
+        if: always()
+        run: docker image prune -f
