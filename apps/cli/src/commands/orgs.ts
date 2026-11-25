@@ -263,7 +263,7 @@ export function registerOrgCommands(program: Command): void {
 
   org
     .command('members')
-    .description('who belongs to the organization')
+    .description('who belongs to the organization (owners only)')
     .action(async (_opts: unknown, command: Command) => {
       const { api } = await openApi();
       const found = await findOrg(api, orgOf(command));
@@ -281,7 +281,7 @@ export function registerOrgCommands(program: Command): void {
 
   org
     .command('audit')
-    .description('recent activity across the organization (owners only)')
+    .description('recent activity in the organization (members see only their own)')
     .option('-u, --user <email>', 'only events by this person')
     .action(async (opts: { user?: string }, command: Command) => {
       const { api } = await openApi();

@@ -3,7 +3,7 @@
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useCallback } from 'react';
 import { AuditLog, type AuditFilterState } from '@/components/audit-log';
-import { Muted, PageHeader } from '@/components/ui';
+import { PageHeader } from '@/components/ui';
 import { useOrg } from '@/lib/org-context';
 
 /** Filters live in the URL, so a filtered view can be linked to and survives a reload. */
@@ -32,13 +32,13 @@ function OrgAudit() {
     <div className="space-y-6">
       <PageHeader
         title="Audit log"
-        description={`Everything recorded in ${org.name} and its projects, including deleted ones. Only org owners can see it.`}
+        description={
+          org.role === 'owner'
+            ? `Everything recorded in ${org.name} and its projects, including deleted ones.`
+            : `What you did in ${org.name}, from the dashboard, the CLI and your agents. Owners see everyone's activity.`
+        }
       />
-      {org.role === 'owner' ? (
-        <AuditLog orgId={org.id} filters={filters} onFiltersChange={setFilters} />
-      ) : (
-        <Muted>Only owners of {org.name} can see its audit log.</Muted>
-      )}
+      <AuditLog orgId={org.id} filters={filters} onFiltersChange={setFilters} />
     </div>
   );
 }

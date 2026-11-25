@@ -57,12 +57,13 @@ Every account has a **personal vault**: an organization named _Personal_ that on
 
 | Action                                              |           Org owner           |        Org member        |
 | --------------------------------------------------- | :---------------------------: | :----------------------: |
-| See the organization and its member list            |               ✓               |            ✓             |
+| See the organization                                |               ✓               |            ✓             |
+| See who belongs to the org                          |               ✓               |                          |
 | Create a project (and become its owner)             |               ✓               |            ✓             |
 | See **every** project in the org                    |               ✓               |         only own         |
 | Rename / delete **any** project in the org          |               ✓               |                          |
 | Add or remove members of **any** project in the org |               ✓               |                          |
-| Read the audit log                                  |               ✓               |                          |
+| Read the audit log                                  |               ✓               |         only own         |
 | Add, remove and change org members                  |               ✓               |                          |
 | Rename / delete the org (must have no projects)     |               ✓               |                          |
 | **Read secrets** of a project                       | only if also a project member | only if a project member |
@@ -88,7 +89,7 @@ Org owners manage projects but **cannot decrypt** one unless they are also a mem
 The dashboard is organised around a sidebar:
 
 - **Org switcher** (top): every org you belong to, plus _New organization_. The last org you used opens next time.
-- **Projects / Members / Audit log / Organization settings**: pages for the current org. The audit log is shown to org owners.
+- **Projects / Members / Audit log / Organization settings**: pages for the current org. Members is shown to org owners only; org members see their own entries in the audit log.
 - **Project list**: every project you can see in this org. A crossed-eye icon marks a project you manage as org owner but cannot read. A yellow dot means your access is waiting for the key.
 - **Password health** (bottom): checks every project you can read, see [Password health](#password-health).
 - **Account** (bottom): account settings (password, recovery key, passkeys, two-factor, MCP tokens, sessions), _Lock_ and _Log out_.
@@ -561,7 +562,10 @@ The server instructions tell the agent to share or revoke only when you have ask
 
 Every write and every secret read is recorded with actor, channel (`web`, `cli`, `mcp`), target and IP.
 
-The log belongs to the organization and only **org owners** can read it, on the **Audit log** page of the dashboard, with `crypwt org audit`, or through `GET /v1/orgs/:orgId/audit`. Project owners who are not org owners do not see it.
+The log belongs to the organization. Read it on the **Audit log** page of the dashboard, with `crypwt org audit`, or through `GET /v1/orgs/:orgId/audit`.
+
+- **Org owners** see everything.
+- **Org members**, project owners included, see only their own entries: what they did from the dashboard, the CLI, and their agents over MCP, since those act with their account. The project and person filters only offer what appears in those entries.
 
 - It holds org events and the events of every project in the org, newest first, loaded 100 at a time.
 - Filter by **project** or by **person**. Click a project or person in a row to filter by them. Filters are kept in the page URL, so a filtered view can be shared with other owners.

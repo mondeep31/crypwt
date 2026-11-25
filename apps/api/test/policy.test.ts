@@ -88,13 +88,13 @@ describe('org security policies', () => {
     await alice.api.orgs.update(orgId, { policy: { require2fa: true } });
 
     for (const attempt of [
-      bob.api.orgs.members(orgId),
+      bob.api.orgs.templates(orgId),
       bob.api.secrets.list(project.id),
       bob.vault.createProject(orgId, 'more'),
     ]) {
       expect(await failure(attempt)).toMatchObject({ status: 403, code: 'mfa_required' });
     }
-    expect((await failure(bob.api.orgs.members(orgId))).message).toContain('Acme');
+    expect((await failure(bob.api.orgs.templates(orgId))).message).toContain('Acme');
     // Listing and reading the org still work, so clients can explain the block.
     expect((await bob.api.orgs.list()).orgs.find((o) => o.id === orgId)).toBeDefined();
     expect((await bob.api.orgs.get(orgId)).policy.require2fa).toBe(true);
@@ -103,13 +103,13 @@ describe('org security policies', () => {
 
     await enableTotp(bob);
     expect((await bob.api.secrets.list(project.id)).secrets).toEqual([]);
-    expect((await bob.api.orgs.members(orgId)).members).toHaveLength(2);
+    expect(await bob.api.orgs.templates(orgId)).toHaveProperty('templates');
   });
 
   it('counts a passkey as a second factor', async () => {
     await alice.api.orgs.addMember(orgId, { email: bob.email, role: 'member' });
     await alice.api.orgs.update(orgId, { policy: { require2fa: true } });
-    expect(await failure(bob.api.orgs.members(orgId))).toMatchObject({ code: 'mfa_required' });
+    expect(await failure(bob.api.orgs.templates(orgId))).toMatchObject({ code: 'mfa_required' });
     await h.db.insert(schema.passkeys).values({
       userId: bob.vault.account.id,
       credentialId: 'cred-1',
@@ -117,7 +117,7 @@ describe('org security policies', () => {
       name: 'Laptop',
       wrappedAccountKey: 'wrapped',
     });
-    expect((await bob.api.orgs.members(orgId)).members).toHaveLength(2);
+    expect(await bob.api.orgs.templates(orgId)).toHaveProperty('templates');
   });
 
   it('lets an owner without two-factor turn the requirement off again', async () => {
@@ -160,7 +160,8 @@ describe('org security policies', () => {
   it('leaves existing members alone when domains are restricted', async () => {
     await alice.api.orgs.addMember(orgId, { email: bob.email, role: 'member' });
     await alice.api.orgs.update(orgId, { policy: { allowedEmailDomains: ['acme.com'] } });
-    expect((await bob.api.orgs.members(orgId)).members).toHaveLength(2);
+    expect((await alice.api.orgs.members(orgId)).members).toHaveLength(2);
+    expect(await bob.api.orgs.templates(orgId)).toHaveProperty('templates');
   });
 
   it('refuses one-time share links when they are turned off', async () => {

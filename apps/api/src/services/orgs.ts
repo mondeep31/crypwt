@@ -228,7 +228,8 @@ export async function listOrgMembers(
   actor: Actor,
   orgId: string,
 ): Promise<OrgMembersResponse> {
-  await requireOrgRole(db, orgId, actor.user.id, 'member');
+  // Members are not shown who else belongs to the org; only owners manage people.
+  await requireOrgRole(db, orgId, actor.user.id, 'owner');
   const rows = await db
     .select({
       member: schema.orgMembers,
@@ -513,9 +514,12 @@ export async function orgAudit(
   orgId: string,
   query: AuditQuery = {},
 ): Promise<AuditPage> {
-  await requireOrgRole(db, orgId, actor.user.id, 'owner');
+  const { role } = await requireOrgRole(db, orgId, actor.user.id, 'member');
   const log = schema.auditLog;
   const conditions: SQL[] = [eq(log.orgId, orgId)];
+  // Owners see everything; a member sees only what they did, from any channel (web, CLI,
+  // or an agent over MCP), since their agents act as them.
+  if (role !== 'owner') conditions.push(eq(log.actorId, actor.user.id));
   if (query.projectId) conditions.push(eq(log.projectId, query.projectId));
   if (query.projectName) {
     // A deleted project's events keep its name but have lost its id.
@@ -571,8 +575,24 @@ export async function orgAuditFilters(
   actor: Actor,
   orgId: string,
 ): Promise<AuditFilters> {
-  await requireOrgRole(db, orgId, actor.user.id, 'owner');
+  const { role } = await requireOrgRole(db, orgId, actor.user.id, 'member');
   const log = schema.auditLog;
+  if (role !== 'owner') {
+    // Only the projects in their own entries, and only themselves as an actor.
+    const own = await db
+      .selectDistinct({
+        id: log.projectId,
+        name: sql<string>`coalesce(${schema.projects.name}, ${log.projectName})`,
+      })
+      .from(log)
+      .leftJoin(schema.projects, eq(schema.projects.id, log.projectId))
+      .where(and(eq(log.orgId, orgId), eq(log.actorId, actor.user.id), isNotNull(log.projectName)));
+    own.sort((a, b) => a.name.localeCompare(b.name));
+    return {
+      projects: own.map((p) => ({ id: p.id, name: p.name, deleted: p.id === null })),
+      actors: [{ id: actor.user.id, email: actor.user.email }],
+    };
+  }
   const live = await db
     .select({ id: schema.projects.id, name: schema.projects.name })
     .from(schema.projects)

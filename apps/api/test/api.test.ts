@@ -455,7 +455,6 @@ describe('authorization', () => {
       bob.api.secrets.remove(projectId, secretId),
       bob.api.members.share(projectId, { email: carol.email, role: 'viewer' }),
       bob.api.projects.update(projectId, { name: 'renamed' }),
-      bob.api.orgs.audit((await reload(alice, projectId)).orgId, { projectId }),
       bob.api.projects.rotationMaterial(projectId),
       bob.api.projects.remove(projectId),
     ];

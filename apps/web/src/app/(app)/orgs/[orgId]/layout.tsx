@@ -19,7 +19,7 @@ function useMfaBlock(org: Org | undefined): string | null {
   useEffect(() => {
     if (!orgId || !required) return;
     let cancelled = false;
-    api.orgs.members(orgId).then(
+    api.orgs.templates(orgId).then(
       () => !cancelled && setBlocked(null),
       (error: unknown) => {
         if (cancelled) return;

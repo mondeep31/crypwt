@@ -36,8 +36,10 @@ export default function OrgMembersPage() {
   const isOwner = org.role === 'owner';
 
   const load = useCallback(() => {
+    // Only owners can list who belongs to the org.
+    if (!isOwner) return;
     api.orgs.members(org.id).then(setData, (e) => setError(errorMessage(e)));
-  }, [org.id]);
+  }, [org.id, isOwner]);
   useEffect(load, [load]);
 
   /** Runs an action and reloads the list, unless the action took us out of the org. */
@@ -102,6 +104,17 @@ export default function OrgMembersPage() {
       );
     });
   };
+
+  if (!isOwner) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title="Members" />
+        <Muted>
+          Only owners of {org.name} can see who belongs to it. To leave it, go to its settings.
+        </Muted>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

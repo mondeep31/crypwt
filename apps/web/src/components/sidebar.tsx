@@ -216,7 +216,7 @@ export function Sidebar({ onNavigate }: { onNavigate: () => void }) {
             >
               Projects
             </NavItem>
-            {!currentOrg.personal && (
+            {currentOrg.role === 'owner' && !currentOrg.personal && (
               <NavItem
                 href={orgPath(currentOrg.id, '/members')}
                 icon={<UsersIcon />}
@@ -226,7 +226,7 @@ export function Sidebar({ onNavigate }: { onNavigate: () => void }) {
                 Members
               </NavItem>
             )}
-            {currentOrg.role === 'owner' && !currentOrg.personal && (
+            {!currentOrg.personal && (
               <NavItem
                 href={orgPath(currentOrg.id, '/audit')}
                 icon={<ActivityIcon />}

@@ -64,7 +64,7 @@ describe('organizations', () => {
     for (const attempt of [
       bob.api.orgs.update(orgId, { name: 'Mine' }),
       bob.api.orgs.addMember(orgId, { email: carol.email, role: 'member' }),
-      bob.api.orgs.audit(orgId),
+      bob.api.orgs.members(orgId),
       bob.api.orgs.remove(orgId),
     ]) {
       expect((await failure(attempt)).status).toBe(403);
@@ -249,9 +249,16 @@ describe('organizations', () => {
     expect(walked).toEqual(all);
     expect(all.length).toBeGreaterThan(2);
 
-    // Members of the org, even project owners, cannot read it.
-    expect((await failure(bob.api.orgs.audit(orgId, { projectId: kept.id }))).status).toBe(403);
-    expect((await failure(bob.api.orgs.auditFilters(orgId))).status).toBe(403);
+    // A member sees only their own entries, whatever they ask for.
+    const bobs = await bob.api.orgs.audit(orgId);
+    expect(bobs.entries.map((e) => e.action)).toEqual(['project.update', 'project.create']);
+    expect(bobs.entries.every((e) => e.actorId === id(bob))).toBe(true);
+    expect((await bob.api.orgs.audit(orgId, { actorId: id(alice) })).entries).toEqual([]);
+    expect((await bob.api.orgs.audit(orgId, { projectId: kept.id })).entries).toEqual([]);
+    expect(await bob.api.orgs.auditFilters(orgId)).toEqual({
+      projects: [{ id: null, name: 'gone', deleted: true }],
+      actors: [{ id: id(bob), email: bob.email }],
+    });
     expect(
       (await failure(alice.api.orgs.audit(orgId, { projectId: kept.id, projectName: 'x' }))).status,
     ).toBe(400);
