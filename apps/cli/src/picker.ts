@@ -146,6 +146,7 @@ export function parseTerminalKeys(chunk: string): Array<PickKey | 'interrupt'> {
   return keys;
 }
 
+// eslint-disable-next-line no-control-regex -- matches terminal colour codes on purpose
 const ANSI = /\u001b\[[0-9;]*[A-Za-z]/g;
 
 /**
