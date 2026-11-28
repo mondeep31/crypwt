@@ -2,10 +2,8 @@
 
 import { inspectPrivateKey, inspectPublicKey, parseTotp } from '@crypwt/crypto';
 import {
-  formatDotenv,
   normalizePayload,
   normalizeTags,
-  parseDotenv,
   SECRET_TYPES,
   secretType,
   templateType,
@@ -15,6 +13,7 @@ import {
 } from '@crypwt/shared';
 import { useMemo, useState, type FormEvent } from 'react';
 import { errorMessage, useUnlocked } from '@/lib/vault-context';
+import { EnvRowsEditor, fieldsFromRows, rowsFromFields, type EnvRow } from './env-rows';
 import { useOrgTemplates } from './org-templates';
 import { TagInput } from './tag-input';
 import { Button, ErrorText, Field, Input, Panel, Select, Textarea } from './ui';
@@ -122,8 +121,8 @@ export function SecretEditor({
   const [label, setLabel] = useState(existing?.label ?? '');
   const [typeId, setTypeId] = useState(existing?.type ?? 'login');
   const [fields, setFields] = useState<Record<string, string>>(existing?.payload.fields ?? {});
-  const [envText, setEnvText] = useState(
-    existing?.type === 'env' ? formatDotenv(existing.payload.fields) : '',
+  const [envRows, setEnvRows] = useState<EnvRow[]>(() =>
+    rowsFromFields(existing?.type === 'env' ? existing.payload.fields : {}),
   );
   const [rows, setRows] = useState<Row[]>(
     existing && existing.type !== 'env' && secretType(existing.type).freeform
@@ -158,7 +157,7 @@ export function SecretEditor({
   }
 
   function buildPayload(): SecretPayload {
-    if (typeId === 'env') return { fields: parseDotenv(envText), ...extras() };
+    if (typeId === 'env') return { fields: fieldsFromRows(envRows), ...extras() };
     if (type.freeform) {
       const filled = rows.filter((row) => row.key.trim());
       const names = filled.map((row) => row.key.trim());
@@ -249,16 +248,7 @@ export function SecretEditor({
           </Field>
         </div>
 
-        {typeId === 'env' && (
-          <Field label="Variables" hint=".env format">
-            <Textarea
-              required
-              placeholder={'DATABASE_URL=...\nAPI_KEY=...'}
-              value={envText}
-              onChange={(e) => setEnvText(e.target.value)}
-            />
-          </Field>
-        )}
+        {typeId === 'env' && <EnvRowsEditor rows={envRows} onChange={setEnvRows} />}
 
         {typeId !== 'env' && type.freeform && (
           <div className="space-y-2">
