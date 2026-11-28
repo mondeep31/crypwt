@@ -298,7 +298,8 @@ export function createApiClient(options: ApiClientOptions) {
       /** Public: whether a link can still be opened. Does not use it up. */
       status: (id: string) => get<ShareLinkStatus>(`/v1/shares/${id}/status`),
       /** Public: returns the content once and deletes it. */
-      open: (id: string) => post<{ ciphertext: string }>(`/v1/shares/${id}/open`, {}),
+      open: (id: string, verifier?: string) =>
+        post<{ ciphertext: string }>(`/v1/shares/${id}/open`, verifier ? { verifier } : {}),
     },
     secrets: {
       list: (projectId: string) => get<{ secrets: SecretMeta[] }>(`${p(projectId)}/secrets`),

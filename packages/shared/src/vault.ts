@@ -27,7 +27,7 @@ import {
   type SecretPayload,
 } from './secret-types';
 import { MAX_ATTACHMENT_BYTES, type CreateShareRequest, type OrgTemplate } from './schemas';
-import { sealShare } from './share';
+import { sealBundle, sealShare, type SharedSecret } from './share';
 import type {
   Account,
   AttachmentInfo,
@@ -99,6 +99,12 @@ export interface MaintenanceResult {
  * An unlocked vault: holds the account key and private key in memory and performs
  * every operation that needs them. The server only ever receives the results.
  */
+/** One thing to put in a share link: a whole secret, or only some keys of an env secret. */
+export interface ShareSelection {
+  secretId: string;
+  keys?: string[];
+}
+
 export class Vault {
   private readonly projectKeys = new Map<string, Uint8Array>();
 
@@ -259,6 +265,51 @@ export class Vault {
       expiresInHours,
     });
     return { link: `${created.url}#${sealed.key}`, expiresAt: created.info.expiresAt };
+  }
+
+  /**
+   * Creates a passcode-protected one-time link to several items. Each item is a whole
+   * secret, or for env secrets just the chosen keys. Values are read and sealed here; the
+   * server stores only ciphertext and a hash of the passcode verifier.
+   */
+  async shareBundle(
+    project: Project,
+    selection: ShareSelection[],
+    passcode: string,
+    expiresInHours: CreateShareRequest['expiresInHours'],
+  ): Promise<{ link: string; expiresAt: string; items: string[] }> {
+    if (selection.length === 0) throw new Error('nothing chosen to share');
+    const items: SharedSecret[] = [];
+    const names: string[] = [];
+    for (const pick of selection) {
+      const secret = await this.readSecret(project, pick.secretId);
+      if (pick.keys) {
+        const fields: Record<string, string> = {};
+        for (const key of pick.keys) {
+          const value = secret.payload.fields[key];
+          if (value === undefined) throw new Error(`"${key}" is not in ${secret.label}`);
+          fields[key] = value;
+          names.push(key);
+        }
+        items.push({ label: secret.label, type: secret.type, payload: { fields } });
+      } else {
+        items.push({ label: secret.label, type: secret.type, payload: secret.payload });
+        names.push(secret.label);
+      }
+    }
+    const sealed = await sealBundle({ v: 2, project: project.name, items }, passcode);
+    const created = await this.api.shares.create(project.id, {
+      id: sealed.id,
+      secretIds: [...new Set(selection.map((s) => s.secretId))],
+      ciphertext: sealed.ciphertext,
+      verifierHash: sealed.verifierHash,
+      expiresInHours,
+    });
+    return {
+      link: `${created.url}#${sealed.key}`,
+      expiresAt: created.info.expiresAt,
+      items: names,
+    };
   }
 
   private attachmentKey(project: Project, attachment: AttachmentInfo): Uint8Array {

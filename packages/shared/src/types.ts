@@ -128,7 +128,10 @@ export interface ShareLinkInfo {
   projectId: string;
   projectName: string;
   secretId: string;
+  /** The secret's label, or a summary of several. */
   label: string;
+  itemCount: number;
+  passcode: boolean;
   expiresAt: string;
   createdAt: string;
 }
@@ -143,6 +146,9 @@ export interface ShareLinkCreated {
 export interface ShareLinkStatus {
   expiresAt: string;
   sharedBy: string | null;
+  /** The opener must enter the passcode the sender set. */
+  needsPasscode: boolean;
+  itemCount: number;
 }
 
 export interface SessionInfo {

@@ -175,12 +175,29 @@ export const passkeyLoginRequest = passkeyAssertionRequest.extend({
 
 /** How long a one-time link stays openable: an hour, a day or a week. */
 export const SHARE_EXPIRY_HOURS = [1, 24, 168] as const;
-export const createShareRequest = z.object({
-  id: idSchema,
-  secretId: idSchema,
-  ciphertext: ciphertextSchema,
-  expiresInHours: z.union(SHARE_EXPIRY_HOURS.map((h) => z.literal(h))),
-});
+/** Most secrets one link may carry. */
+export const MAX_SHARE_ITEMS = 50;
+/** SHA-256 of a passcode verifier, base64url: 32 bytes are 43 characters. */
+export const shareVerifierSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/, 'not a verifier');
+export const createShareRequest = z
+  .object({
+    id: idSchema,
+    /** One secret (links without a passcode, as made before passcodes existed). */
+    secretId: idSchema.optional(),
+    /** The secrets a passcode-protected link carries something from. */
+    secretIds: z.array(idSchema).min(1).max(MAX_SHARE_ITEMS).optional(),
+    ciphertext: ciphertextSchema,
+    expiresInHours: z.union(SHARE_EXPIRY_HOURS.map((h) => z.literal(h))),
+    /** Present on passcode-protected links: the server checks openers against it. */
+    verifierHash: shareVerifierSchema.optional(),
+  })
+  .refine((b) => (b.secretId ? 1 : 0) + (b.secretIds ? 1 : 0) === 1, {
+    message: 'give either secretId or secretIds',
+  })
+  .refine((b) => !b.secretIds || b.verifierHash, {
+    message: 'a link with several secrets needs a passcode',
+  });
+export const openShareRequest = z.object({ verifier: shareVerifierSchema.optional() });
 
 export const createOrgRequest = z.object({ name: nameSchema });
 
@@ -411,6 +428,7 @@ export type PasskeyRegistrationJSON = z.input<typeof passkeyRegistrationSchema>;
 export type PasskeyAssertionJSON = z.input<typeof passkeyAssertionSchema>;
 export type AddPasskeyRequest = z.input<typeof addPasskeyRequest>;
 export type CreateShareRequest = z.infer<typeof createShareRequest>;
+export type OpenShareRequest = z.infer<typeof openShareRequest>;
 
 /** Associated data for what a browser-approved CLI login seals to the CLI's key. */
 export const CLI_LOGIN_CONTEXT = {
