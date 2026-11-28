@@ -8,6 +8,7 @@ export type LineResult = 'exit' | 'clear' | 'done';
 /** Commands that cannot run inside the shell, with the reason shown instead. */
 const OUTSIDE_ONLY: Record<string, string> = {
   run: '`crypwt run` hands the terminal to another program; run it outside the shell',
+  mcp: '`crypwt mcp` is started by an agent over stdio; add it to your agent instead',
 };
 
 function configure(command: Command): void {

@@ -7,6 +7,7 @@ import { registerOrgCommands } from './commands/orgs';
 import { registerProjectCommands } from './commands/projects';
 import { registerSecretCommands } from './commands/secrets';
 import { registerQuickCommands } from './commands/quick';
+import { registerMcpCommand } from './commands/mcp';
 import { registerTransferCommands } from './commands/transfer';
 import { registerUpdateCommand } from './commands/update';
 import { VERSION } from './version';
@@ -35,6 +36,7 @@ export function createProgram(): Command {
   registerProjectCommands(program);
   registerSecretCommands(program);
   registerQuickCommands(program);
+  registerMcpCommand(program);
   registerHealthCommands(program);
   registerTransferCommands(program);
   registerUpdateCommand(program);
