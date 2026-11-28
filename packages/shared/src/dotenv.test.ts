@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatDotenv, parseDotenv } from './dotenv';
+import { formatDotenv, looksLikeDotenv, parseDotenv, parseDotenvLoose } from './dotenv';
 
 describe('dotenv', () => {
   it('parses the usual forms', () => {
@@ -46,5 +46,35 @@ describe('dotenv', () => {
     expect(() => parseDotenv('NOEQUALS')).toThrow();
     expect(() => parseDotenv('1BAD=x')).toThrow();
     expect(() => parseDotenv('A="open')).toThrow();
+  });
+});
+
+describe('parseDotenvLoose', () => {
+  it('takes every pasted file at once, skipping lines that are not KEY=value', () => {
+    const pasted = [
+      '\uFEFF# .env.local',
+      'export DB_URL=postgres://a',
+      'API_KEY="multi',
+      'line"',
+      'this line is junk',
+      '',
+      '# .env.production',
+      'DB_URL=postgres://b',
+      'BROKEN="never closed',
+      'TOKEN=abc # comment',
+    ].join('\r\n');
+    expect(parseDotenvLoose(pasted)).toEqual({
+      values: {
+        DB_URL: 'postgres://b',
+        API_KEY: 'multi\nline',
+        TOKEN: 'abc',
+      },
+      skipped: [5, 9],
+    });
+  });
+
+  it('tells .env text from other pastes', () => {
+    expect(looksLikeDotenv('hello world')).toBe(false);
+    expect(looksLikeDotenv('  export FOO = bar')).toBe(true);
   });
 });
