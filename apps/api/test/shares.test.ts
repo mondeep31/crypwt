@@ -1,4 +1,4 @@
-import { ApiError, openShare, parseShareLink, type Project } from '@crypwt/shared';
+import { ApiError, openBundle, openShare, parseShareLink, type Project } from '@crypwt/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { schema } from '../src/db';
@@ -157,6 +157,102 @@ describe('one-time share links', () => {
 
     expect((await failure(h.client().shares.status(bobs.id))).status).toBe(410);
     expect((await h.client().shares.status(alices.id)).sharedBy).toBe(alice.email);
+  });
+
+  describe('passcode-protected links with several items', () => {
+    let envId: string;
+    beforeEach(async () => {
+      envId = (
+        await alice.vault.createSecret(project, {
+          label: 'env',
+          type: 'env',
+          payload: { fields: { DB_URL: 'postgres://x', STRIPE_KEY: 'sk_live_1', OTHER: 'no' } },
+        })
+      ).id;
+    });
+
+    const share = () =>
+      alice.vault.shareBundle(
+        project,
+        [{ secretId: envId, keys: ['DB_URL', 'STRIPE_KEY'] }, { secretId }],
+        'correct horse',
+        24,
+      );
+
+    it('opens once with the passcode, carrying only the chosen keys', async () => {
+      const { link, items } = await share();
+      expect(items).toEqual(['DB_URL', 'STRIPE_KEY', 'db-root']);
+      const { id, key } = parseShareLink(link);
+      const [stored] = await h.db.select().from(schema.secretShares);
+      expect(stored!.ciphertext).not.toContain('sk_live_1');
+      expect(JSON.stringify(stored)).not.toContain('correct horse');
+
+      const stranger = h.client();
+      expect(await stranger.shares.status(id)).toMatchObject({
+        needsPasscode: true,
+        itemCount: 2,
+      });
+      expect(await failure(stranger.shares.open(id))).toMatchObject({
+        status: 401,
+        code: 'passcode_required',
+      });
+      const bundle = await openBundle(stranger, id, key, 'correct horse');
+      expect(bundle.project).toBe('backend');
+      expect(bundle.items[0]).toEqual({
+        label: 'env',
+        type: 'env',
+        payload: { fields: { DB_URL: 'postgres://x', STRIPE_KEY: 'sk_live_1' } },
+      });
+      expect(bundle.items[1]!.payload.fields).toEqual(LOGIN);
+      expect((await failure(openBundle(stranger, id, key, 'correct horse'))).status).toBe(410);
+
+      const audit = await h.db.select().from(schema.auditLog);
+      expect(audit.find((e) => e.action === 'share.create')?.target).toContain('passcode');
+    });
+
+    it('counts wrong passcodes and destroys the link at the limit', async () => {
+      const { id, key } = parseShareLink((await share()).link);
+      const stranger = h.client();
+      for (let left = 4; left >= 1; left--) {
+        expect(await failure(openBundle(stranger, id, key, 'wrong guess'))).toMatchObject({
+          status: 401,
+          code: 'bad_passcode',
+          message: expect.stringContaining(`${left} attempt`),
+        });
+      }
+      expect((await failure(openBundle(stranger, id, key, 'wrong guess'))).status).toBe(410);
+      expect((await failure(openBundle(stranger, id, key, 'correct horse'))).status).toBe(410);
+    });
+
+    it('dies when any secret it carries is deleted, and lists its items', async () => {
+      const { id } = parseShareLink((await share()).link);
+      const [mine] = (await alice.api.shares.mine()).shares;
+      expect(mine).toMatchObject({
+        itemCount: 2,
+        passcode: true,
+        label: expect.stringMatching(/env/),
+      });
+      await alice.api.secrets.remove(project.id, envId);
+      expect((await failure(h.client().shares.status(id))).status).toBe(410);
+    });
+
+    it('refuses several secrets without a passcode, and passcodes that are too short', async () => {
+      expect(
+        (
+          await failure(
+            alice.api.shares.create(project.id, {
+              id: crypto.randomUUID(),
+              secretIds: [secretId, envId],
+              ciphertext: 'v1.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+              expiresInHours: 1,
+            }),
+          )
+        ).status,
+      ).toBe(400);
+      await expect(alice.vault.shareBundle(project, [{ secretId }], '123', 1)).rejects.toThrow(
+        /at least 6/,
+      );
+    });
   });
 
   it('rejects links that are not links', () => {

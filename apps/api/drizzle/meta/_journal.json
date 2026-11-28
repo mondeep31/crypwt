@@ -50,6 +50,13 @@
       "when": 1795290511667,
       "tag": "0006_phase2",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795863993708,
+      "tag": "0007_share_passcodes",
+      "breakpoints": true
     }
   ]
 }

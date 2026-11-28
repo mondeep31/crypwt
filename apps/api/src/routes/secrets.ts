@@ -14,6 +14,7 @@ import { audit } from '../lib/audit';
 import { badRequest, conflict, idParam, notFound, parseBody } from '../lib/http';
 import { requireSession } from '../lib/sessions';
 import { lockProject, requireMembership } from '../services/access';
+import { dropSharesOfSecret } from '../services/shares';
 
 type SecretRow = typeof schema.secrets.$inferSelect;
 
@@ -268,6 +269,12 @@ export function secretRoutes(deps: Deps) {
     const auth = c.get('auth');
     const projectId = idParam(c, 'projectId');
     await requireMembership(db, projectId, auth.user.id, { role: 'editor' });
+    const secretId = idParam(c, 'secretId');
+    const [owned] = await db
+      .select({ id: schema.secrets.id })
+      .from(schema.secrets)
+      .where(and(eq(schema.secrets.id, secretId), eq(schema.secrets.projectId, projectId)));
+    if (owned) await dropSharesOfSecret(db, secretId);
     const [removed] = await db
       .delete(schema.secrets)
       .where(

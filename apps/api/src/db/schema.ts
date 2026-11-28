@@ -290,20 +290,41 @@ export const secretShares = pgTable(
     projectId: uuid('project_id')
       .notNull()
       .references(() => projects.id, { onDelete: 'cascade' }),
-    /** Deleting the secret kills its links. */
-    secretId: uuid('secret_id')
-      .notNull()
-      .references(() => secrets.id, { onDelete: 'cascade' }),
+    /** Deleting the secret kills its links. Null on links with several items, see below. */
+    secretId: uuid('secret_id').references(() => secrets.id, { onDelete: 'cascade' }),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     ciphertext: text('ciphertext').notNull(),
+    /** 1: key in the link only. 2: also needs the passcode the sender set. */
+    version: integer('version').notNull().default(1),
+    /** v2: SHA-256 of the passcode verifier. The passcode itself never reaches the server. */
+    verifierHash: text('verifier_hash'),
+    /** v2: wrong passcodes so far; the link is destroyed at the limit. */
+    failedAttempts: integer('failed_attempts').notNull().default(0),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     createdAt: createdAt(),
   },
   (t) => [
     index('secret_shares_creator_idx').on(t.createdBy),
     index('secret_shares_expires_idx').on(t.expiresAt),
+  ],
+);
+
+/** The secrets a v2 link carries something from. Deleting any of them kills the link. */
+export const secretShareItems = pgTable(
+  'secret_share_items',
+  {
+    shareId: uuid('share_id')
+      .notNull()
+      .references(() => secretShares.id, { onDelete: 'cascade' }),
+    secretId: uuid('secret_id')
+      .notNull()
+      .references(() => secrets.id, { onDelete: 'cascade' }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.shareId, t.secretId] }),
+    index('secret_share_items_secret_idx').on(t.secretId),
   ],
 );
 

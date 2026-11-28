@@ -1,4 +1,4 @@
-import { createShareRequest } from '@crypwt/shared';
+import { createShareRequest, openShareRequest } from '@crypwt/shared';
 import { Hono } from 'hono';
 import type { AppEnv, Deps } from '../context';
 import { idParam, parseBody } from '../lib/http';
@@ -35,7 +35,11 @@ export function shareRoutes(deps: Deps) {
 
   app.post('/shares/:shareId/open', async (c) => {
     limiter.hit(`share:${c.get('ip')}`, 60, 60_000);
-    return c.json({ ciphertext: await openShare(db, idParam(c, 'shareId'), c.get('ip')) });
+    const shareId = idParam(c, 'shareId');
+    // Passcode guesses on one link, whoever makes them. The link also dies after a few.
+    limiter.hit(`share-open:${shareId}`, 10, 60_000);
+    const { verifier } = await parseBody(c, openShareRequest);
+    return c.json({ ciphertext: await openShare(db, shareId, c.get('ip'), verifier) });
   });
 
   return app;

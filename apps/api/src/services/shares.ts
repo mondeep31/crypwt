@@ -5,41 +5,68 @@ import type {
   ShareLinkInfo,
   ShareLinkStatus,
 } from '@crypwt/shared';
-import { and, count, desc, eq, gt, inArray, lte } from 'drizzle-orm';
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { and, count, desc, eq, gt, inArray, lte, sql } from 'drizzle-orm';
 import type { Actor, Deps } from '../context';
 import type { Db, Tx } from '../db';
 import { schema } from '../db';
 import { audit, auditLinkOpen } from '../lib/audit';
-import { conflict, forbidden, HttpError, notFound } from '../lib/http';
+import { badRequest, conflict, forbidden, HttpError, notFound } from '../lib/http';
 import { requireMembership } from './access';
 
 /** Active links per person; plenty for real use, and a cap on stored ciphertext. */
 export const MAX_ACTIVE_SHARES = 50;
 const HOUR = 60 * 60_000;
+/** Wrong passcodes before a v2 link is destroyed. */
+export const MAX_PASSCODE_ATTEMPTS = 5;
 
 /** A used, revoked or expired link: the same answer for each, so nothing more is revealed. */
 const gone = () =>
   new HttpError(410, 'share_gone', 'this link has already been used or has expired');
 
-const shareColumns = {
-  share: schema.secretShares,
-  projectName: schema.projects.name,
-  label: schema.secrets.label,
-};
+type ShareRow = typeof schema.secretShares.$inferSelect;
 
-function toInfo(row: {
-  share: typeof schema.secretShares.$inferSelect;
-  projectName: string;
-  label: string;
-}): ShareLinkInfo {
+/** Labels per link: the single secret of a v1 link, or the items of a v2 one. */
+async function labelsFor(db: Db | Tx, shares: ShareRow[]): Promise<Map<string, string[]>> {
+  const labels = new Map<string, string[]>(shares.map((s) => [s.id, []]));
+  const v1 = shares.filter((s) => s.secretId).map((s) => s.secretId!);
+  const v2 = shares.filter((s) => !s.secretId).map((s) => s.id);
+  if (v1.length) {
+    const rows = await db
+      .select({ id: schema.secrets.id, label: schema.secrets.label })
+      .from(schema.secrets)
+      .where(inArray(schema.secrets.id, v1));
+    const byId = new Map(rows.map((r) => [r.id, r.label]));
+    for (const s of shares) if (s.secretId) labels.get(s.id)!.push(byId.get(s.secretId) ?? '?');
+  }
+  if (v2.length) {
+    const rows = await db
+      .select({ shareId: schema.secretShareItems.shareId, label: schema.secrets.label })
+      .from(schema.secretShareItems)
+      .innerJoin(schema.secrets, eq(schema.secrets.id, schema.secretShareItems.secretId))
+      .where(inArray(schema.secretShareItems.shareId, v2));
+    for (const r of rows) labels.get(r.shareId)!.push(r.label);
+  }
+  return labels;
+}
+
+/** Labels shown for a link: a single one, or the first few and a count. */
+function summarise(labels: string[]): string {
+  if (labels.length <= 3) return labels.join(', ');
+  return `${labels.slice(0, 3).join(', ')} +${labels.length - 3} more`;
+}
+
+function toInfo(share: ShareRow, projectName: string, labels: string[]): ShareLinkInfo {
   return {
-    id: row.share.id,
-    projectId: row.share.projectId,
-    projectName: row.projectName,
-    secretId: row.share.secretId,
-    label: row.label,
-    expiresAt: row.share.expiresAt.toISOString(),
-    createdAt: row.share.createdAt.toISOString(),
+    id: share.id,
+    projectId: share.projectId,
+    projectName,
+    secretId: share.secretId ?? '',
+    label: summarise(labels),
+    itemCount: Math.max(labels.length, 1),
+    passcode: share.version === 2,
+    expiresAt: share.expiresAt.toISOString(),
+    createdAt: share.createdAt.toISOString(),
   };
 }
 
@@ -59,14 +86,15 @@ export async function createShare(
   if (!resolvePolicy(org.policy).shareLinks) {
     throw forbidden(`${org.name} does not allow one-time share links`, 'share_links_disabled');
   }
+  const secretIds = body.secretIds ?? [body.secretId!];
+  if (new Set(secretIds).size !== secretIds.length) throw badRequest('a secret is listed twice');
   return db.transaction(async (tx) => {
     await purgeExpired(tx);
-    const [secret] = await tx
-      .select({ label: schema.secrets.label })
+    const found = await tx
+      .select({ id: schema.secrets.id, label: schema.secrets.label })
       .from(schema.secrets)
-      .where(and(eq(schema.secrets.id, body.secretId), eq(schema.secrets.projectId, projectId)))
-      .limit(1);
-    if (!secret) throw notFound('secret not found');
+      .where(and(inArray(schema.secrets.id, secretIds), eq(schema.secrets.projectId, projectId)));
+    if (found.length !== secretIds.length) throw notFound('secret not found');
     // Serialises this person's link creation, so the cap holds under concurrent requests.
     await tx
       .select({ id: schema.users.id })
@@ -81,30 +109,39 @@ export async function createShare(
       throw conflict(`at most ${MAX_ACTIVE_SHARES} active links, revoke one first`, 'share_limit');
     }
     const expiresAt = new Date(Date.now() + body.expiresInHours * HOUR);
+    const v2 = Boolean(body.secretIds);
     const inserted = await tx
       .insert(schema.secretShares)
       .values({
         id: body.id,
         projectId,
-        secretId: body.secretId,
+        secretId: v2 ? null : body.secretId!,
         createdBy: actor.user.id,
         ciphertext: body.ciphertext,
+        version: body.verifierHash ? 2 : 1,
+        verifierHash: body.verifierHash ?? null,
         expiresAt,
       })
       .onConflictDoNothing()
       .returning();
     if (!inserted[0]) throw conflict('share id already exists');
+    if (v2) {
+      await tx
+        .insert(schema.secretShareItems)
+        .values(secretIds.map((secretId) => ({ shareId: body.id, secretId })));
+    }
     const [project] = await tx
       .select({ name: schema.projects.name })
       .from(schema.projects)
       .where(eq(schema.projects.id, projectId));
+    const labels = secretIds.map((id) => found.find((f) => f.id === id)!.label);
     await audit(tx, actor, {
       action: 'share.create',
       projectId,
-      target: `${secret.label} for ${body.expiresInHours}h`,
+      target: `${summarise(labels)} for ${body.expiresInHours}h${body.verifierHash ? ', passcode' : ''}`,
     });
     return {
-      info: toInfo({ share: inserted[0], projectName: project!.name, label: secret.label }),
+      info: toInfo(inserted[0], project!.name, labels),
       url: new URL(`/s/${body.id}`, deps.config.webOrigin).toString(),
     };
   });
@@ -112,64 +149,131 @@ export async function createShare(
 
 export async function listMyShares(db: Db | Tx, userId: string): Promise<ShareLinkInfo[]> {
   const rows = await db
-    .select(shareColumns)
+    .select({ share: schema.secretShares, projectName: schema.projects.name })
     .from(schema.secretShares)
     .innerJoin(schema.projects, eq(schema.projects.id, schema.secretShares.projectId))
-    .innerJoin(schema.secrets, eq(schema.secrets.id, schema.secretShares.secretId))
     .where(
       and(eq(schema.secretShares.createdBy, userId), gt(schema.secretShares.expiresAt, new Date())),
     )
     .orderBy(desc(schema.secretShares.createdAt));
-  return rows.map(toInfo);
+  const labels = await labelsFor(
+    db,
+    rows.map((r) => r.share),
+  );
+  return rows.map((r) => toInfo(r.share, r.projectName, labels.get(r.share.id) ?? []));
 }
 
 export async function revokeShare(deps: Deps, actor: Actor, shareId: string): Promise<void> {
-  const [removed] = await deps.db
-    .delete(schema.secretShares)
+  const [share] = await deps.db
+    .select()
+    .from(schema.secretShares)
     .where(
       and(eq(schema.secretShares.id, shareId), eq(schema.secretShares.createdBy, actor.user.id)),
-    )
-    .returning({
-      projectId: schema.secretShares.projectId,
-      secretId: schema.secretShares.secretId,
-    });
+    );
+  if (!share) throw notFound('link not found');
+  const labels = (await labelsFor(deps.db, [share])).get(share.id) ?? [];
+  const [removed] = await deps.db
+    .delete(schema.secretShares)
+    .where(eq(schema.secretShares.id, shareId))
+    .returning({ id: schema.secretShares.id });
   if (!removed) throw notFound('link not found');
-  const [secret] = await deps.db
-    .select({ label: schema.secrets.label })
-    .from(schema.secrets)
-    .where(eq(schema.secrets.id, removed.secretId));
   await audit(deps.db, actor, {
     action: 'share.revoke',
-    projectId: removed.projectId,
-    target: secret?.label,
+    projectId: share.projectId,
+    target: summarise(labels),
   });
 }
 
 /** Public. Says whether a link can still be opened, without using it up. */
 export async function shareStatus(db: Db | Tx, shareId: string): Promise<ShareLinkStatus> {
   const [row] = await db
-    .select({ expiresAt: schema.secretShares.expiresAt, sharedBy: schema.users.email })
+    .select({
+      expiresAt: schema.secretShares.expiresAt,
+      version: schema.secretShares.version,
+      sharedBy: schema.users.email,
+      items: sql<number>`(select count(*) from ${schema.secretShareItems} where ${schema.secretShareItems.shareId} = ${schema.secretShares.id})`,
+    })
     .from(schema.secretShares)
     .leftJoin(schema.users, eq(schema.users.id, schema.secretShares.createdBy))
     .where(and(eq(schema.secretShares.id, shareId), gt(schema.secretShares.expiresAt, new Date())))
     .limit(1);
   if (!row) throw gone();
-  return { expiresAt: row.expiresAt.toISOString(), sharedBy: row.sharedBy };
+  return {
+    expiresAt: row.expiresAt.toISOString(),
+    sharedBy: row.sharedBy,
+    needsPasscode: row.version === 2,
+    itemCount: Math.max(Number(row.items), 1),
+  };
 }
 
-/** Public. Hands over the ciphertext exactly once: the row is deleted in the same statement. */
-export async function openShare(db: Db | Tx, shareId: string, ip: string): Promise<string> {
-  const [row] = await db
-    .delete(schema.secretShares)
-    .where(and(eq(schema.secretShares.id, shareId), gt(schema.secretShares.expiresAt, new Date())))
-    .returning();
-  if (!row) throw gone();
-  const [secret] = await db
-    .select({ label: schema.secrets.label })
-    .from(schema.secrets)
-    .where(eq(schema.secrets.id, row.secretId));
-  await auditLinkOpen(db, { projectId: row.projectId, target: secret?.label ?? null, ip });
-  return row.ciphertext;
+function verifierMatches(verifier: string, storedHash: string): boolean {
+  const given = createHash('sha256').update(Buffer.from(verifier, 'base64url')).digest();
+  const stored = Buffer.from(storedHash, 'base64url');
+  return stored.length === given.length && timingSafeEqual(given, stored);
+}
+
+/**
+ * Public. Hands over the ciphertext exactly once: the row is deleted in the same transaction.
+ * A passcode-protected link first needs the right verifier; wrong ones are counted, and the
+ * link is destroyed after {@link MAX_PASSCODE_ATTEMPTS}.
+ */
+export async function openShare(
+  db: Db,
+  shareId: string,
+  ip: string,
+  verifier?: string,
+): Promise<string> {
+  const result = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select()
+      .from(schema.secretShares)
+      .where(
+        and(eq(schema.secretShares.id, shareId), gt(schema.secretShares.expiresAt, new Date())),
+      )
+      .for('update');
+    if (!row) throw gone();
+    if (row.version === 2) {
+      if (!verifier) {
+        throw new HttpError(401, 'passcode_required', 'this link needs its passcode');
+      }
+      if (!verifierMatches(verifier, row.verifierHash ?? '')) {
+        const attempts = row.failedAttempts + 1;
+        const left = MAX_PASSCODE_ATTEMPTS - attempts;
+        if (left <= 0) {
+          await tx.delete(schema.secretShares).where(eq(schema.secretShares.id, shareId));
+        } else {
+          await tx
+            .update(schema.secretShares)
+            .set({ failedAttempts: attempts })
+            .where(eq(schema.secretShares.id, shareId));
+        }
+        return { wrong: true as const, left, projectId: row.projectId };
+      }
+    }
+    const labels = (await labelsFor(tx, [row])).get(row.id) ?? [];
+    await tx.delete(schema.secretShares).where(eq(schema.secretShares.id, shareId));
+    await auditLinkOpen(tx, { projectId: row.projectId, target: summarise(labels) || null, ip });
+    return { wrong: false as const, ciphertext: row.ciphertext };
+  });
+  // Thrown outside the transaction, so the attempt count is kept.
+  if (result.wrong) {
+    if (result.left <= 0) throw gone();
+    throw new HttpError(
+      401,
+      'bad_passcode',
+      `wrong passcode, ${result.left} attempt${result.left === 1 ? '' : 's'} left`,
+    );
+  }
+  return result.ciphertext;
+}
+
+/** Deleting a secret takes down every link that carries something from it. */
+export async function dropSharesOfSecret(db: Db | Tx, secretId: string) {
+  const ids = db
+    .select({ id: schema.secretShareItems.shareId })
+    .from(schema.secretShareItems)
+    .where(eq(schema.secretShareItems.secretId, secretId));
+  await db.delete(schema.secretShares).where(inArray(schema.secretShares.id, ids));
 }
 
 /** Someone who leaves a project, or is removed, takes their links into it down with them. */
