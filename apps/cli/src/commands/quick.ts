@@ -6,6 +6,7 @@ import {
   type Project,
   type ApiClient,
   type SecretMeta,
+  type Vault,
 } from '@crypwt/shared';
 import type { Command } from 'commander';
 import { pickProject } from '../pick';
@@ -50,16 +51,56 @@ async function pickEnvSecret(api: ApiClient, project: Project, label?: string) {
   return { label: chosen.label, existing: chosen };
 }
 
-async function askKey(given?: string): Promise<string> {
+/**
+ * The key, and the value too when `KEY=value` was typed or pasted in one go. Asks again on
+ * a name that cannot be a variable.
+ */
+async function askKey(given?: string): Promise<{ key: string; value?: string }> {
   if (given) {
     if (!isEnvKey(given)) throw new CliError(`"${given}" is not a valid variable name`);
-    return given;
+    return { key: given };
   }
   for (;;) {
-    const key = await ask('Key name: ');
-    if (isEnvKey(key)) return key;
+    const typed = (await ask('Key name (or KEY=value): ')).trim();
+    const eq = typed.indexOf('=');
+    const key = (eq > 0 ? typed.slice(0, eq) : typed).replace(/^export\s+/, '').trim();
+    if (isEnvKey(key)) {
+      if (eq < 0) return { key };
+      const value = typed
+        .slice(eq + 1)
+        .trim()
+        .replace(/^(['"])(.*)\1$/, '$2');
+      if (value) return { key, value };
+      return { key };
+    }
     info('Use letters, digits and _, not starting with a digit (e.g. DATABASE_URL).');
   }
+}
+
+/** A yes/no question where Enter means yes. */
+async function confirmYes(question: string): Promise<boolean> {
+  if (!interactive()) return false;
+  return !/^n(o)?$/i.test((await ask(`${question} [Y/n] `)).trim());
+}
+
+/** The closing summary of `crypwt add`: what went where. */
+export function summaryBox(
+  project: string,
+  label: string,
+  version: number,
+  saved: { key: string; replaced: boolean }[],
+): string {
+  if (saved.length === 0) return 'Nothing was saved.';
+  const lines = [
+    `✓ Saved ${saved.length} variable${saved.length === 1 ? '' : 's'} to ${project}/${label}`,
+    '',
+    ...saved.map((s) => `  ${s.key}${s.replaced ? '  (replaced)' : ''}`),
+    '',
+    `  version ${version}`,
+  ];
+  const width = Math.max(...lines.map((l) => [...l].length));
+  const row = (text: string) => `│ ${text}${' '.repeat(width - [...text].length)} │`;
+  return [`╭${'─'.repeat(width + 2)}╮`, ...lines.map(row), `╰${'─'.repeat(width + 2)}╯`].join('\n');
 }
 
 async function askValue(fromStdin: boolean): Promise<string> {
@@ -107,31 +148,46 @@ export function registerQuickCommands(program: Command): void {
       ) => {
         const { api } = await openApi();
         const project = await pickProject(api, { org: opts.org, project: projectOf() });
-        const { label, existing } = await pickEnvSecret(api, project, opts.label);
-        const key = await askKey(keyArg);
-        const value = await askValue(Boolean(opts.stdin));
-        const vault = await openVault(`add ${key} to ${project.name}`);
-        let version: number;
-        if (!existing) {
-          const created = await vault.createSecret(project, {
-            label,
-            type: 'env',
-            payload: { fields: { [key]: value } },
-          });
-          version = created.version;
-        } else {
-          const current = await vault.readSecret(project, existing.id);
-          if (key in current.payload.fields) {
-            if (!(await confirm(`${key} already exists in ${label}, overwrite?`))) {
-              throw new CliError('nothing changed');
-            }
+        const picked = await pickEnvSecret(api, project, opts.label);
+        const { label } = picked;
+        let { existing } = picked;
+        let vault: Vault | undefined;
+        const saved: { key: string; replaced: boolean }[] = [];
+        let version = 0;
+        let nextKey = keyArg;
+        for (;;) {
+          const typed = await askKey(nextKey);
+          nextKey = undefined;
+          const value = typed.value ?? (await askValue(Boolean(opts.stdin)));
+          const key = typed.key;
+          vault ??= await openVault(`add ${key} to ${project.name}`);
+          // Saved one at a time, so stopping half way keeps what was already entered.
+          const current = existing ? await vault.readSecret(project, existing.id) : undefined;
+          const replaced = Boolean(current && key in current.payload.fields);
+          if (replaced && !(await confirm(`${key} already exists in ${label}, overwrite?`))) {
+            info(`  skipped ${key}`);
+          } else if (!existing || !current) {
+            existing = await vault.createSecret(project, {
+              label,
+              type: 'env',
+              payload: { fields: { [key]: value } },
+            });
+            version = existing.version;
+            saved.push({ key, replaced });
+            info(`  ✓ ${key}`);
+          } else {
+            existing = await vault.updateSecret(project, existing, {
+              payload: { ...current.payload, fields: { ...current.payload.fields, [key]: value } },
+            });
+            version = existing.version;
+            saved.push({ key, replaced });
+            info(`  ✓ ${key}${replaced ? ' (replaced)' : ''}`);
           }
-          const updated = await vault.updateSecret(project, existing, {
-            payload: { ...current.payload, fields: { ...current.payload.fields, [key]: value } },
-          });
-          version = updated.version;
+          // Piped input or a key given on the command line adds just that one.
+          if (opts.stdin || keyArg || !interactive()) break;
+          if (!(await confirmYes('Add another variable?'))) break;
         }
-        info(`✓ ${key} saved to ${project.name}/${label} (v${version})`);
+        info(summaryBox(project.name, label, version, saved));
       },
     );
 
