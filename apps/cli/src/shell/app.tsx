@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CliError, setIo, type Io } from '../prompt';
 import { VERSION } from '../program';
 import { describeError } from '../session';
+import { initPick, pickHelp, pickKey, pickRows, type PickKey, type PickState } from '../picker';
 import {
   complete,
   type CommandInfo,
@@ -34,6 +35,42 @@ interface PromptState {
   hidden: boolean;
   resolve: (value: string) => void;
   reject: (error: Error) => void;
+}
+
+interface PickerState {
+  title: string;
+  state: PickState;
+  resolve: (indexes: number[]) => void;
+  reject: (error: Error) => void;
+}
+
+function Picker({ picker }: { picker: PickerState }) {
+  const { rows, total, above, below } = pickRows(picker.state);
+  const { multi, filter, chosen } = picker.state;
+  return (
+    <Box flexDirection="column">
+      <Text>
+        <Text color="yellow">{picker.title}</Text>
+        {filter ? <Text dimColor> filter: </Text> : null}
+        {filter}
+      </Text>
+      {above > 0 && <Text dimColor> ↑ {above} more</Text>}
+      {rows.map(({ item, active, chosen: on }, i) => (
+        <Text key={i} color={active ? 'cyan' : undefined}>
+          {active ? '❯ ' : '  '}
+          {multi ? (on ? '◉ ' : '○ ') : ''}
+          {item.label}
+          {item.hint ? <Text dimColor> {item.hint}</Text> : null}
+        </Text>
+      ))}
+      {total === 0 && <Text dimColor> nothing matches</Text>}
+      {below > 0 && <Text dimColor> ↓ {below} more</Text>}
+      <Text dimColor>
+        {pickHelp(multi)}
+        {multi && chosen.size ? ` · ${chosen.size} selected` : ''}
+      </Text>
+    </Box>
+  );
 }
 
 const MENU_ROWS = 8;
@@ -121,6 +158,7 @@ export function Shell({ commands, runLine, loadValues, readStatus, onExit }: She
   const [running, setRunning] = useState<string | null>(null);
   const [progressText, setProgressText] = useState<string | null>(null);
   const [prompt, setPrompt] = useState<PromptState | null>(null);
+  const [picker, setPicker] = useState<PickerState | null>(null);
   const [answer, setAnswer] = useState('');
   const [status, setStatus] = useState<Status | null>(null);
   const [values, setValues] = useState<Map<string, Value[]>>(() => new Map());
@@ -151,6 +189,10 @@ export function Shell({ commands, runLine, loadValues, readStatus, onExit }: She
       progress: setProgressText,
       ask: (question) => ask(question, false),
       askHidden: (question) => ask(question, true),
+      pick: (title, choices, multi, initial) =>
+        new Promise<number[]>((resolve, reject) => {
+          setPicker({ title, state: initPick(choices, multi, initial), resolve, reject });
+        }),
       readStdin: () =>
         Promise.reject(new CliError('reading standard input is not available in the shell')),
     };
@@ -210,6 +252,7 @@ export function Shell({ commands, runLine, loadValues, readStatus, onExit }: She
       setRunning(null);
       setProgressText(null);
       setPrompt(null);
+      setPicker(null);
       // Labels, names and the selection may have changed.
       loading.current.clear();
       setValues(new Map());
@@ -224,6 +267,34 @@ export function Shell({ commands, runLine, loadValues, readStatus, onExit }: She
   };
 
   useInput((char, key) => {
+    if (picker) {
+      let pk: PickKey | null = null;
+      if (key.ctrl && char === 'c') pk = 'escape';
+      else if (key.ctrl && char === 'a') pk = 'all';
+      else if (key.upArrow) pk = 'up';
+      else if (key.downArrow) pk = 'down';
+      else if (key.escape) pk = 'escape';
+      else if (key.return) pk = 'enter';
+      else if (key.backspace || key.delete) pk = 'backspace';
+      else if (char === ' ') pk = 'space';
+      else if (char && !key.ctrl && !key.meta) pk = { char };
+      if (!pk) return;
+      const result = pickKey(picker.state, pk);
+      if (!result.done) {
+        setPicker({ ...picker, state: result.state });
+        return;
+      }
+      setPicker(null);
+      if ('cancelled' in result) picker.reject(new CliError('cancelled', 130));
+      else {
+        push(
+          'info',
+          `${picker.title} ${result.indexes.map((i) => picker.state.items[i]!.label).join(', ')}`,
+        );
+        picker.resolve(result.indexes);
+      }
+      return;
+    }
     if (prompt) {
       if (key.ctrl && char === 'c') {
         prompt.reject(new CliError('cancelled', 130));
@@ -361,15 +432,22 @@ export function Shell({ commands, runLine, loadValues, readStatus, onExit }: She
         }}
       </Static>
 
-      {running && !prompt && (
+      {running && !prompt && !picker && (
         <Box marginTop={1}>
           <Text color="cyan">{SPINNER[frame]} </Text>
           <Text dimColor>{progressText ?? running}</Text>
         </Box>
       )}
 
-      <Box marginTop={1} borderStyle="round" borderColor={prompt ? 'yellow' : 'gray'} paddingX={1}>
-        {prompt ? (
+      <Box
+        marginTop={1}
+        borderStyle="round"
+        borderColor={prompt || picker ? 'yellow' : 'gray'}
+        paddingX={1}
+      >
+        {picker ? (
+          <Picker picker={picker} />
+        ) : prompt ? (
           <Text>
             <Text color="yellow">{prompt.question}</Text>
             {prompt.hidden ? '•'.repeat(answer.length) : answer}

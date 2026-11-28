@@ -1,4 +1,13 @@
 import { createInterface } from 'node:readline/promises';
+import {
+  initPick,
+  parseTerminalKeys,
+  pickHelp,
+  pickKey,
+  pickRows,
+  type PickItem,
+  type PickState,
+} from './picker';
 
 export class CliError extends Error {
   constructor(
@@ -27,6 +36,8 @@ export interface Io {
   progress(text: string | null): void;
   ask(question: string): Promise<string>;
   askHidden(question: string): Promise<string>;
+  /** Shows a list and resolves with the indexes chosen: one, or several when `multi`. */
+  pick(title: string, items: PickItem[], multi: boolean, initial?: number): Promise<number[]>;
   readStdin(): Promise<string>;
 }
 
@@ -82,6 +93,60 @@ export const terminalIo: Io = {
       stdin.on('data', onData);
     });
   },
+  pick(title, items, multi, initial = 0) {
+    if (!terminalIo.interactive()) return Promise.reject(noTerminal(title));
+    return new Promise((resolve, reject) => {
+      const { stdin, stderr } = process;
+      let state: PickState = initPick(items, multi, initial);
+      let drawn = 0;
+      const draw = () => {
+        const { rows, total, above, below } = pickRows(state);
+        const lines = [
+          `\u001b[1m${title}\u001b[0m${state.filter ? `  \u001b[2mfilter:\u001b[0m ${state.filter}` : ''}`,
+          above ? `\u001b[2m  ↑ ${above} more\u001b[0m` : '',
+          ...rows.map(({ item, active, chosen }) => {
+            const mark = multi ? (chosen ? '◉ ' : '○ ') : '';
+            const text = `${active ? '❯' : ' '} ${mark}${item.label}${item.hint ? `  \u001b[2m${item.hint}\u001b[0m` : ''}`;
+            return active ? `\u001b[36m${text}\u001b[0m` : text;
+          }),
+          total === 0 ? '\u001b[2m  nothing matches\u001b[0m' : '',
+          below ? `\u001b[2m  ↓ ${below} more\u001b[0m` : '',
+          `\u001b[2m${pickHelp(multi)}${multi && state.chosen.size ? ` · ${state.chosen.size} selected` : ''}\u001b[0m`,
+        ].filter((line) => line !== '');
+        if (drawn) stderr.write(`\u001b[${drawn}F\u001b[J`);
+        stderr.write(`${lines.join('\n')}\n`);
+        drawn = lines.length;
+      };
+      const finish = (result: number[] | Error) => {
+        stdin.setRawMode(false);
+        stdin.pause();
+        stdin.off('data', onData);
+        if (drawn) stderr.write(`\u001b[${drawn}F\u001b[J`);
+        if (result instanceof Error) return reject(result);
+        stderr.write(
+          `${title} \u001b[36m${result.map((i) => items[i]!.label).join(', ')}\u001b[0m\n`,
+        );
+        resolve(result);
+      };
+      const onData = (chunk: string) => {
+        for (const key of parseTerminalKeys(chunk)) {
+          if (key === 'interrupt') return finish(new CliError('cancelled', 130));
+          const result = pickKey(state, key);
+          if (!result.done) {
+            state = result.state;
+            continue;
+          }
+          return finish('cancelled' in result ? new CliError('cancelled', 130) : result.indexes);
+        }
+        draw();
+      };
+      stdin.setRawMode(true);
+      stdin.resume();
+      stdin.setEncoding('utf8');
+      stdin.on('data', onData);
+      draw();
+    });
+  },
   async readStdin() {
     const chunks: Buffer[] = [];
     for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
@@ -102,6 +167,24 @@ export const interactive = () => io.interactive();
 export const ask = (question: string) => io.ask(question);
 export const askHidden = (question: string) => io.askHidden(question);
 export const readStdin = () => io.readStdin();
+
+export interface Choice<T> extends PickItem {
+  value: T;
+}
+
+/** One of `choices`, picked with the arrow keys. A single choice is taken without asking. */
+export async function select<T>(title: string, choices: Choice<T>[], initial = 0): Promise<T> {
+  if (choices.length === 0) throw new CliError(`nothing to choose for: ${title}`);
+  if (choices.length === 1) return choices[0]!.value;
+  const [index] = await io.pick(title, choices, false, initial);
+  return choices[index!]!.value;
+}
+
+/** Any number of `choices`, ticked with space. */
+export async function selectMany<T>(title: string, choices: Choice<T>[]): Promise<T[]> {
+  if (choices.length === 0) throw new CliError(`nothing to choose for: ${title}`);
+  return (await io.pick(title, choices, true)).map((i) => choices[i]!.value);
+}
 export const writeValue = (text: string) => io.value(text);
 export const progress = (text: string | null) => io.progress(text);
 
