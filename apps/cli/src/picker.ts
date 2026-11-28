@@ -145,3 +145,17 @@ export function parseTerminalKeys(chunk: string): Array<PickKey | 'interrupt'> {
   }
   return keys;
 }
+
+const ANSI = /\u001b\[[0-9;]*[A-Za-z]/g;
+
+/**
+ * Terminal rows the lines take up once long ones wrap. Redrawing moves the cursor up by
+ * this many rows, so counting lines alone would leave the top of a wrapped picker behind.
+ */
+export function screenRows(lines: string[], columns: number | undefined): number {
+  const width = columns && columns > 0 ? columns : 80;
+  return lines.reduce(
+    (rows, line) => rows + Math.max(1, Math.ceil([...line.replace(ANSI, '')].length / width)),
+    0,
+  );
+}

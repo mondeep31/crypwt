@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { initPick, parseTerminalKeys, pickKey, type PickKey, type PickState } from './picker';
+import {
+  initPick,
+  parseTerminalKeys,
+  pickKey,
+  screenRows,
+  type PickKey,
+  type PickState,
+} from './picker';
 
 const items = ['DB_URL', 'STRIPE_KEY', 'REDIS_URL', 'stripe-login'].map((label) => ({ label }));
 
@@ -40,5 +47,12 @@ describe('picker', () => {
       'interrupt',
       'all',
     ]);
+  });
+
+  it('counts wrapped rows, ignoring colour codes, so a redraw clears the whole picker', () => {
+    const help = '\u001b[2m' + 'x'.repeat(90) + '\u001b[0m';
+    expect(screenRows(['\u001b[1mShare which?\u001b[0m', help], 60)).toBe(3);
+    expect(screenRows(['a', '', 'b'], 60)).toBe(3);
+    expect(screenRows(['x'.repeat(60)], 60)).toBe(1);
   });
 });

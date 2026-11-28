@@ -5,6 +5,7 @@ import {
   pickHelp,
   pickKey,
   pickRows,
+  screenRows,
   type PickItem,
   type PickState,
 } from './picker';
@@ -115,7 +116,7 @@ export const terminalIo: Io = {
         ].filter((line) => line !== '');
         if (drawn) stderr.write(`\u001b[${drawn}F\u001b[J`);
         stderr.write(`${lines.join('\n')}\n`);
-        drawn = lines.length;
+        drawn = screenRows(lines, stderr.columns);
       };
       const finish = (result: number[] | Error) => {
         stdin.setRawMode(false);
