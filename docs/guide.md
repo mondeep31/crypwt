@@ -110,15 +110,15 @@ Entering your master password unlocks the vault for 10 minutes, including across
 
 ## Secret types
 
-| Type      | Fields                                       | Notes                                |
-| --------- | -------------------------------------------- | ------------------------------------ |
-| `login`   | username, **password**, url                  | Password generator in the editor     |
-| `env`     | any `KEY=value` pairs                        | Edit as a `.env` file                |
-| `ssh_key` | **private_key**, public_key, passphrase      | Validated on save, see below         |
-| `totp`    | **seed** (base32 secret or `otpauth://` URI) | Live 6-digit code in the dashboard   |
-| `api_key` | **key**, url                                 |                                      |
-| `note`    | **content**                                  |                                      |
-| `custom`  | any fields                                   | Any unknown type id behaves the same |
+| Type      | Fields                                       | Notes                                                       |
+| --------- | -------------------------------------------- | ----------------------------------------------------------- |
+| `login`   | username, **password**, url                  | Password generator in the editor                            |
+| `env`     | any `KEY=value` pairs                        | One row per variable; paste whole `.env` files to fill them |
+| `ssh_key` | **private_key**, public_key, passphrase      | Validated on save, see below                                |
+| `totp`    | **seed** (base32 secret or `otpauth://` URI) | Live 6-digit code in the dashboard                          |
+| `api_key` | **key**, url                                 |                                                             |
+| `note`    | **content**                                  |                                                             |
+| `custom`  | any fields                                   | Any unknown type id behaves the same                        |
 
 Bold fields are required. Organizations can add their own types with [secret templates](#secret-templates).
 
@@ -488,13 +488,13 @@ crypwt admin delete dev@example.com
 ### Quick add and share
 
 ```sh
-crypwt add                  # pick workspace, project (and env set), type the key, then the value (hidden)
+crypwt add                  # pick workspace and project, then key and value (hidden); repeat with Enter
 crypwt add API_TOKEN --stdin < token.txt
 crypwt send                 # tick env keys and secrets, set a passcode, get a one-time link
 crypwt send open <link>     # open a passcode link in the terminal
 ```
 
-Both pick from lists with the arrow keys: space ticks, typing filters, ctrl+a ticks everything shown, enter confirms and esc cancels. `--org` and `-p` skip the lists. (`crypwt share <email>` is still the command that gives someone access to a project.) `add` puts the key into the project's `env` set (created when missing), or asks which env set to use when there are several, and asks before overwriting an existing key.
+Both pick from lists with the arrow keys: space ticks, typing filters, ctrl+a ticks everything shown, enter confirms and esc cancels. `--org` and `-p` skip the lists. (`crypwt share <email>` is still the command that gives someone access to a project.) `add` puts the key into the project's `env` set (created when missing), or asks which env set to use when there are several, and asks before overwriting an existing key. After each one it asks _Add another variable?_ (Enter for yes), and finishes with a summary of everything saved. Typing `KEY=value` at the key prompt sets both at once.
 
 ### Updating the CLI
 
