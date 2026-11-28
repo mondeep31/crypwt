@@ -254,6 +254,16 @@ Send a secret to someone outside crypwt, for example a contractor or a vendor. T
 - Your unopened links are listed in _Account settings → Shared links_, where you can revoke them. A link also stops working when its secret or project is deleted, or when you leave or are removed from the project. You can have up to 50 active links.
 - If you did not open a link you were sent and it says it was already used, someone else opened it: tell the sender so they can change the secret.
 
+### Passcode links with several items
+
+`crypwt send` (or the `create_share_link` tool of [the local MCP server](#local-mcp-server)) sends several things in one link: individual env variables, whole secrets, or a mix.
+
+- You pick the workspace and project, then tick items in a list that shows names only: every env variable (`DB_URL  env · env`) and every other secret by label. Then pick how long an unopened link lasts (1 hour, 24 hours or 7 days) and set a passcode of at least 6 characters (`--generate-passcode` makes one up).
+- The link opens **once**, and only with the passcode. Send the passcode through a different channel than the link. After the recipient opens it, the values stay on their page for **5 minutes** and are then cleared.
+- The passcode is stretched with Argon2id, salted with the key in the link, and the server keeps only a hash of a value derived from it. The server cannot learn the passcode, and cannot try guesses offline because it never sees the key. Five wrong passcodes destroy the link.
+- Only the env variables you tick are included, not the rest of their env set. Deleting any secret a link draws from takes the link down.
+- Recipients with the CLI can use `crypwt send open <link>` instead of a browser.
+
 ## Password health
 
 crypwt can point out secrets that need attention. Open **Password health** in the sidebar to check every project you can read, or use **Check password health** at the top of a project's secrets. Each count opens the list of secrets it applies to.
@@ -475,6 +485,17 @@ crypwt admin delete dev@example.com
 
 `CRYPWT_ORG` and `CRYPWT_PROJECT` select an org or project for one command. `CRYPWT_EXPORT_PASSWORD` supplies the export password for unattended `import` and `export`. `-p <project>` does the same for project commands. `crypwt --help` lists everything.
 
+### Quick add and share
+
+```sh
+crypwt add                  # pick workspace, project (and env set), type the key, then the value (hidden)
+crypwt add API_TOKEN --stdin < token.txt
+crypwt send                 # tick env keys and secrets, set a passcode, get a one-time link
+crypwt send open <link>     # open a passcode link in the terminal
+```
+
+Both pick from lists with the arrow keys: space ticks, typing filters, ctrl+a ticks everything shown, enter confirms and esc cancels. `--org` and `-p` skip the lists. (`crypwt share <email>` is still the command that gives someone access to a project.) `add` puts the key into the project's `env` set (created when missing), or asks which env set to use when there are several, and asks before overwriting an existing key.
+
 ### Updating the CLI
 
 ```sh
@@ -528,7 +549,7 @@ Secret values can only be decrypted with your account key. The CLI never stores 
 
 What an agent on your machine (Claude Code, Codex, a script) can do without you:
 
-- Run commands that need no key: `secret list`, `secret info`, `secret history`, `project list`, `project members`, `org members`, audit logs, sharing through MCP. These show labels, types, versions, update times and who made changes. Field names, notes, tags and values are encrypted, so it sees none of them.
+- Run commands that need no key: `secret list`, `secret info`, `secret history`, `project list`, `project members`, `org members`, audit logs, sharing through MCP. With [`crypwt mcp`](#local-mcp-server), it can also list env key names and make passcode share links, after you approve each with Touch ID; it never gets a value or the passcode. These show labels, types, versions, update times and who made changes. Field names, notes, tags and values are encrypted, so it sees none of them.
 - Anything that needs the key, including `crypwt run`, writing a secret, `env pull`, `export` and share links, shows a Touch ID sheet that only you can approve. With no terminal attached, the command still asks through Touch ID. It does not fail open.
 
 Approve only sheets you started yourself. The text on the sheet comes from the program that asks, so a misleading sheet is possible. Once you approve `crypwt run`, the program it starts has the values in its environment and can print them. Don't put `CRYPWT_PASSWORD` in your shell profile: every program you start would inherit it. And this cannot protect you from a program that has replaced your installed `crypwt`.
@@ -557,6 +578,25 @@ A token opens the MCP endpoint and nothing else. No REST route accepts it, and *
 `project` and `org` accept a name or id; names are case-insensitive. When a project name exists in several orgs, pass `org` or use the id.
 
 The server instructions tell the agent to share or revoke only when you have asked it to, and to repeat the email and role back to you.
+
+### Local MCP server
+
+`crypwt mcp` runs an MCP server on your machine over stdio. It can do what the hosted endpoint cannot, because it decrypts locally, while still never giving the agent a value:
+
+```sh
+claude mcp add crypwt-local -- crypwt mcp
+```
+
+| Tool                | Arguments                                                 | Returns / does                                                                                                                                            |
+| ------------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list_orgs`         | none                                                      | Workspaces you belong to                                                                                                                                  |
+| `list_projects`     | `org?`                                                    | Projects you can read                                                                                                                                     |
+| `list_keys`         | `project`, `org?`                                         | Env variable names and secret labels, no values. Asks for Touch ID or your password, since key names are encrypted.                                       |
+| `create_share_link` | `project`, `keys[]`, `expires?` (`1h`/`24h`/`7d`), `org?` | A [passcode link](#passcode-links-with-several-items). Touch ID first, then a desktop dialog where **you** set the passcode. The agent gets only the URL. |
+
+- There is no tool that reads, adds or changes a value: adding one would mean the agent knows it.
+- The passcode dialog is a macOS dialog (or `zenity` on Linux). It never falls back to the terminal, which the agent controls. Cancel refuses the share.
+- Org policy applies: _Share links_ off, or _Agent shares_ off, refuse `create_share_link`.
 
 ## Audit log
 
